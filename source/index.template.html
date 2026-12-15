@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#1b1b1b">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Postflop Solver</title>
+<style>/*CSS*/</style></head><body>
+
+<div class="screen on" id="setup">
+ <h1>Postflop Solver <span class="small dim" id="coreNote"></span></h1>
+ <div class="err" id="serr"></div>
+ <div class="panel" id="gamePanel" style="display:none"><h2>Game</h2><div class="chips" id="games"></div><div class="small dim" id="gameNote" style="margin-top:6px"></div></div>
+ <div class="panel"><h2>Spot</h2>
+  <div class="row"><div class="grow"><b id="spotName">Custom spot</b><div class="small dim" id="spotSub">Pick a preflop line or enter your own ranges</div></div><button class="btn" id="libBtn">Library</button></div></div>
+ <div class="panel" id="savedPanel" style="display:none"><h2>Flop lists</h2><div class="row"><div class="grow small dim">Solve this spot on a whole list of flops and save every one, or browse the runs you have saved.</div></div><div class="row" style="margin-top:8px"><button class="btn grow" id="runListBtn">Run a flop list</button><button class="btn grow" id="savedBtn">Saved solves</button></div></div>
+ <div class="panel"><h2>Board</h2>
+  <div class="row"><button class="boardrow grow" id="boardBtn" aria-label="Edit board"></button><button class="btn" id="boardClr">Clear</button></div>
+  <div class="row" style="margin-top:10px"><div class="field grow"><label for="pot">Pot (filled in from the spot)</label><input id="pot" type="number" inputmode="decimal" step="any"></div><div class="field grow"><label for="stack">Stack behind</label><input id="stack" type="number" inputmode="decimal" step="any"></div></div></div>
+ <div class="panel"><h2>Ranges</h2>
+  <div class="row" style="margin-bottom:8px"><div class="grow"><b id="rn0"></b> <span class="tag">first to act</span><div class="small dim" id="rc0"></div></div><button class="btn" data-range="0">Edit</button></div>
+  <div class="row"><div class="grow"><b id="rn1"></b> <span class="tag">in position</span><div class="small dim" id="rc1"></div></div><button class="btn" data-range="1">Edit</button></div></div>
+ <div class="panel"><h2>Bet sizes</h2>
+  <div id="flopRow"><div class="small dim" style="margin-bottom:6px">Flop bet, pick one</div><div class="chips" id="presets" style="margin-bottom:10px"></div></div>
+  <div class="small" id="szSum" style="line-height:1.7"></div>
+  <div id="donks" style="margin-top:10px"></div>
+  <div class="row" style="margin-top:8px"><button class="btn grow" id="szEdit">Edit sizes</button><button class="btn" id="szReset">Reset to cash sizes</button></div>
+  <div id="custom">
+  <div id="sizes"></div>
+  <div class="row" style="margin-top:8px"><div class="field grow"><label for="cap">Raises per street</label><input id="cap" type="number" inputmode="numeric" min="0" max="4"></div><div class="field grow"><label for="thr">A bet or raise this big (share of stack) becomes all-in</label><input id="thr" type="number" inputmode="decimal" step="0.01"></div></div>
+  <p class="note">Sizes are % of pot, separated by commas. Raise sizes are % of the pot after calling. Type allin for a shove. Leave a box empty for none.</p></div></div>
+ <div class="panel"><h2>Accuracy and speed</h2>
+  <div class="small dim" style="margin-bottom:6px">Flop solves stop when exploitability is under</div>
+  <div class="chips" id="targets"></div>
+  <div class="small dim" style="margin:10px 0 6px">Flop tree: Fast uses one turn size and one river size, no raises after the flop. Balanced keeps all turn sizes and raises with one river size. Detailed uses the most that fits in memory.</div>
+  <div class="chips" id="fmode"></div>
+  <div class="small dim" style="margin:10px 0 6px">Turn and river solves stop under</div>
+  <div class="chips" id="targets2"></div>
+  <div class="row" style="margin-top:10px"><div class="field grow"><label for="iters">Max iterations (500 = automatic: 3000 on turn and river)</label><input id="iters" type="number" inputmode="numeric"></div><div class="field grow"><label for="cores">Cores</label><input id="cores" type="number" inputmode="numeric" min="1"></div><div class="field grow"><label for="mem">Memory limit, MB</label><input id="mem" type="number" inputmode="numeric"></div></div>
+  <div id="tuneRow" style="margin-top:10px"><button class="btn" id="tuneBtn" style="width:100%">Tune for this phone</button><div class="small dim" id="tuneOut" style="margin-top:6px">Times a few iterations of the current spot at different core counts and keeps the fastest. The result is saved; no need to repeat it.</div></div></div>
+ <div class="bottom"><div><button class="btn pri big" id="solveBtn">Solve</button></div></div>
+</div>
+
+<div class="screen" id="run">
+ <h1 id="runTitle">Solving</h1>
+ <div class="panel"><div class="boardrow" id="runBoard"></div><div class="small dim" style="margin-top:8px" id="runInfo">Building the tree</div><div class="small" style="margin-top:6px;color:var(--acc)" id="runNote"></div></div>
+ <div class="panel"><div class="dim small">Exploitability, % of pot</div><div class="bignum" id="runScore">-</div><div class="small dim" id="runTarget"></div>
+  <div class="pbar"><i id="runBar"></i></div>
+  <div class="stats"><div><b id="runIt">0</b><span>iterations</span></div><div><b id="runSecs">0.0</b><span>seconds</span></div><div><b id="runRate">-</b><span>sec / iteration</span></div></div></div>
+ <div class="bottom"><div><button class="btn big" id="cancelBtn" style="flex:1">Cancel</button><button class="btn warn big" id="stopBtn" style="flex:2">Stop and view</button></div></div>
+</div>
+
+<div class="screen" id="res">
+ <div class="top"><button class="btn" id="backBtn">Setup</button><div class="boardrow grow" id="board"></div></div>
+ <div class="row" style="margin-bottom:8px;gap:14px"><div class="fact"><b id="fpot"></b><span>pot</span></div><div class="fact"><b id="fstack"></b><span>stack</span></div><div class="fact grow"><b id="fev"></b><span>EV at the start</span></div><div class="fact"><b id="fq"></b><span id="fql"></span></div></div>
+ <div class="small" id="dynNote" style="color:var(--acc);margin-bottom:6px"></div>
+ <div class="line" id="rail"></div>
+ <div id="actp"></div>
+ <div id="main">
+  <div class="tabs" id="who"></div>
+  <div class="tabs" id="modes"></div>
+  <div id="pbar" style="display:none"><input id="pfilt" type="text" placeholder="Find hands: AA, KQJ, As, AA Ks (space between terms)" autocapitalize="off" autocomplete="off" spellcheck="false"><div class="tabs" id="psort" style="margin-top:6px"></div></div>
+  <div class="grid" id="grid"></div>
+  <div class="legend" id="legend"></div>
+  <div class="panel" id="vs" style="margin-top:10px"></div>
+  <div class="tabs" id="ptabs"></div>
+  <div class="panel" id="detail"></div>
+ </div>
+ <div class="panel" id="alt" style="display:none"></div>
+</div>
+
+<div class="screen" id="sv">
+ <div class="top"><button class="btn" id="svBack">Setup</button><h1 class="grow" style="margin:0">Saved solves</h1><button class="btn" id="svReload">Refresh</button></div>
+ <div class="chips" id="svRuns" style="margin-bottom:10px"></div>
+ <div id="svBody"></div>
+</div>
+
+<div id="shade"></div>
+<div class="sheet" id="shRun"><h1>Run a flop list <button class="btn" data-close>Close</button></h1>
+ <div class="small" id="rlSum" style="line-height:1.6;margin-bottom:10px"></div>
+ <div class="small dim" style="margin-bottom:6px">Flop list</div><div class="chips" id="rlLists" style="margin-bottom:10px"></div>
+ <div class="field"><label for="rlName">Name of the run (also the folder name)</label><input id="rlName" type="text" autocomplete="off"></div>
+ <label class="chk" style="margin-top:8px"><input type="checkbox" id="rlTurns" checked> Save every turn with each flop (bigger files). Off: flop only.</label>
+ <div class="small" id="rlErr" style="color:#ff9a8f;margin:6px 0"></div>
+ <button class="btn pri big" id="rlGo" style="width:100%">Start the run</button>
+ <p class="note">The run uses the spot, ranges, sizes, accuracy target, cores and memory limit from the setup screen. It opens its own black window and works through the flops one at a time. Close that window to stop; starting the same run again carries on with the next flop. Rivers are not stored: picking a river card in a saved flop solves that river on the spot. Flop lists by PulseGTO, pulsegto.com/flop-subsets.</p></div>
+<div class="sheet" id="shBoard"><h1>Board <button class="btn" data-close>Done</button></h1><div class="boardrow" id="pickRow" style="margin-bottom:10px"></div><div class="deckpick" id="pick"></div><p class="note">Tap 3 cards for a flop, 4 to start from the turn, 5 for a river.</p></div>
+<div class="sheet" id="shLib"><h1>Preflop lines <button class="btn" data-close>Close</button></h1><div class="chips" id="packs" style="margin-bottom:8px"></div><div class="chips" id="types" style="margin-bottom:8px"></div><div class="list" id="libList"></div><p class="note">100bb 6-max ranges from your Monker packs. Pot and stack are in big blinds. The packs were solved with rake; this solver has no rake.</p></div>
+<div class="sheet" id="shRange"><h1><span id="rTitle"></span> <button class="btn" data-close>Done</button></h1>
+ <div id="rNL"><div class="grid" id="rgrid"></div>
+ <div class="row" style="margin:10px 0"><span class="small dim">Paint weight</span><input id="brush" type="range" min="0" max="100" step="5" value="100" class="grow"><b id="brushV" style="width:44px;text-align:right">100%</b></div>
+ <div class="row" style="margin-bottom:8px"><button class="btn grow" id="rClear">Clear</button><button class="btn grow" id="rAll">All hands</button><span class="small dim" id="rCount"></span></div></div>
+ <div class="field"><label for="rText" id="rLabel">Range as text (AA, TT+, 99-66, ATs+, KQs:0.5)</label><textarea id="rText" spellcheck="false" autocapitalize="off"></textarea></div>
+ <button class="btn" id="rApply" style="margin-top:6px;width:100%">Apply text</button></div>
+
+<script>
+const WASM_ST="/*WASM_ST*/",WASM_MT="/*WASM_MT*/";
+const LIB=/*LIB*/;
+const WORKER_SRC=/*WORKER*/;
+/*APP*/
+</script></body></html>
