@@ -1,7 +1,7 @@
 POSTFLOP SOLVER - desktop app
 =============================
 
-The top right of the setup screen should say "v32" and your core count.
+The top right of the setup screen should say "v33" and your core count.
 
 Start it
 --------
@@ -19,6 +19,22 @@ error, use PostflopSolver_oldcpu.exe.
 Moving from v29: if you already started a flop-list run in the v29 folder,
 move its "solves" folder into this folder (or run the .bat here and it
 starts fresh). The saved files and the solving engine are the same as v29.
+
+New in v33: a smaller Detailed tree
+-----------------------------------
+Detailed used to solve the flop with every turn and river size and every
+raise. On BTN open, BB call (Qs Jh 2h) that tree was 9.54 GB and needed
+about 70 minutes to reach 0.5%. Detailed now solves the flop with:
+- turn bets: three sizes (smallest, middle, largest: b33, b75, b150)
+- turn raises: unchanged (60, all-in)
+- river bets: one size plus all-in (b75, all-in)
+- river raises: all-in only
+That tree is 2.16 GB on the same spot. Expected time to 0.5% is about
+10 minutes; this is an estimate and has not been timed yet.
+Fast and Balanced are unchanged. The solving engine is unchanged.
+Turn and river solves still use your full sizes, as before.
+Flop-list runs are unchanged: they use exactly the sizes on the setup screen.
+The full flop tree is no longer one of the three choices.
 
 New in v32: a faster engine
 ---------------------------

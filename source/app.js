@@ -56,9 +56,12 @@ const szShow=v=>szList(v).map(t=>/^a/i.test(t)?"all-in":"b"+t).join(" ")||"none"
 const one=v=>{const l=szList(v).filter(t=>!/^a/i.test(t));return l.includes("75")?"75":l[Math.floor(l.length/2)]||(szList(v).length?"allin":"")};
 // A flop solve with every turn and river size is too big for a phone, so later streets are thinned until the tree fits.
 function tiers(Z){const mk=(f,note)=>{const z=clone(Z);f(z);return{sz:z,note}},nr=z=>{z.river[2]=z.river[3]=""},r1=z=>{z.river[0]=one(z.river[0]);z.river[1]=one(z.river[1]);nr(z)},t1=z=>{z.turn[0]=one(z.turn[0]);z.turn[1]=one(z.turn[1])};
- return[{sz:Z,note:""},mk(nr,"no river raises"),mk(r1,"one river size"),mk(z=>{r1(z);z.turn[2]=z.turn[3]=""},"one river size, no turn raises"),mk(z=>{r1(z);t1(z)},"one turn size and one river size"),mk(z=>{r1(z);t1(z);z.turn[2]=z.turn[3]=""},"one turn size and one river size, no turn raises")]}
-// Flop trees to try, biggest first: Fast is the lightest only; Balanced starts at full turn sizes and raises with one river size; Detailed starts at everything.
-function modeTiers(){const T=tiers(ST.sizes);return ST.flopMode=="fast"?[T[T.length-1]]:ST.flopMode=="balanced"?T.slice(2):T}
+ // Detailed: at most three turn bet sizes (smallest, middle, largest), one river size plus all-in, and all-in as the only river raise
+ const t3=v=>{const l=szList(v),s=l.filter(t=>!/^a/i.test(t));if(s.length<=3)return v;const k=[s[0],one(v),s[s.length-1]];return l.filter(t=>/^a/i.test(t)||k.includes(t)).join(", ")},ra=v=>{const o=one(v);return o&&!/^a/i.test(o)?o+", allin":o},dt=z=>{z.turn[0]=t3(z.turn[0]);z.turn[1]=t3(z.turn[1]);z.river[0]=ra(z.river[0]);z.river[1]=ra(z.river[1]);for(const i of[2,3])if(szList(z.river[i]).length)z.river[i]="allin"};
+ return[{sz:Z,note:""},mk(nr,"no river raises"),mk(dt,"three turn sizes, one river size plus all-in, all-in river raises"),mk(r1,"one river size"),mk(z=>{r1(z);z.turn[2]=z.turn[3]=""},"one river size, no turn raises"),mk(z=>{r1(z);t1(z)},"one turn size and one river size"),mk(z=>{r1(z);t1(z);z.turn[2]=z.turn[3]=""},"one turn size and one river size, no turn raises")]}
+// Flop trees to try, biggest first: Fast is the lightest only; Balanced starts at full turn sizes and raises with one river size; Detailed starts at three turn sizes with a river size, all-in and all-in river raises.
+// The first two entries (everything, and no river raises) are not used by any mode: the full tree took about 70 minutes on a single-raised flop. Flop-list runs still use entry 0.
+function modeTiers(){const T=tiers(ST.sizes);return ST.flopMode=="fast"?[T[T.length-1]]:ST.flopMode=="balanced"?T.slice(3):T.slice(2)}
 // Pot and stack for a library line. Plain 3-bet and 4-bet pots use the cash-game sizes below; everything else keeps the pack's numbers.
 function autoPot(s){const a=s.n.split(", ").map(x=>x.split(" ")),kinds=a.map(x=>x[1]).join(" "),agg=a.length>=2?a[a.length-2][0]:"",ip=agg==s.pl[1];
  const dead=1.5-(s.pl.includes("SB")?0.5:0)-(s.pl.includes("BB")?1:0);
@@ -85,7 +88,7 @@ function ploRangeKeep(){if(isPLO()&&$("shRange").classList.contains("on"))RANGES
 function initRanges(){RANGES=ST.rt.map(t=>{if(isPLO())return{plo:true,text:t};try{return mkRange(t)}catch(e){return mkRange("")}})}
 
 function drawSetup(){
- $("coreNote").textContent="v32 · "+(MT_OK?HC+" cores":"1 core");
+ $("coreNote").textContent="v33 · "+(MT_OK?HC+" cores":"1 core");
  $("spotName").textContent=ST.spotName;$("spotSub").textContent=ST.spotSub;$("libBtn").style.display=isPLO()?"none":"";
  $("gamePanel").style.display=NAT?"":"none";$("games").innerHTML=GAMES.map(([k,l])=>'<button class="chip'+(ST.game==k?" on":"")+'" data-game="'+k+'">'+l+'</button>').join("");
  $("gameNote").textContent=isPLO()?"Pot-limit: no bet or raise is bigger than the pot, and a hand uses exactly two of its hole cards. Every street stops at the flop accuracy target below.":"";
