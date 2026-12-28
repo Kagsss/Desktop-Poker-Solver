@@ -56,7 +56,9 @@ static int GPU_ON = 0, GPU_PROF = 0, GPU_SWEEP = 0; static string GPU_OPTS; stat
 static const int GE = 32, GMAXA = 12;
 struct Gpu {
     GpuDev dev; cl_context cx = nullptr; cl_command_queue q = nullptr; cl_program pr = nullptr; bool on = false; int launches = 0;
-    enum { K_FWD, K_BWD, K_BOPP, K_DEAL, K_CHANCE, K_SD, K_FOLD, K_FOLDU, NK }; cl_kernel k[NK] = {0};
+    enum { K_FWD, K_BWD, K_BOPP, K_DEAL, K_CHANCE, K_SD, K_FOLD, K_FOLDU, K_FWDU, K_BWDU, NK }; cl_kernel k[NK] = {0};
+    // 16-bit values one decision point takes on one board of the last street
+    int blk(int nA, int n) const { return rb == 1 ? (nA * 2 + 1) * n / 2 : (2 * nA + 1) * n; }
     struct Lv { int p, ls, cnt, own; };      // own: how many of these the acting player still needs his own reach below
     struct Lists { vector<vector<Lv>> lev; int sd[2] = {0, 0}, nsd[2] = {0, 0}, fo[2] = {0, 0}, nfo[2] = {0, 0}, deal = 0, ch = 0, nroot = 0; double ids = 0, rel = 0; };      // ids: scratch rows per board, rel: storage per board
     struct Group { vector<int> roots, chNode; Lists L; };
@@ -67,7 +69,7 @@ struct Gpu {
     int D = 0, SP = 0, SL = 0, nB[2], nU[2], nL[2], NSU = 0, NSL = 0, scrRows = 0; size_t upBase[2] = {0, 0}, upLen = 0;
     vector<uint16_t> ordH[2];
     cl_mem mTbl = nullptr, mPar[2] = {0, 0}, mOrd[2][2] = {{0}}, mInv[2][2] = {{0}}, mPerm[2] = {0}, mCst[2] = {0}, mCen[2] = {0}, mRec[2] = {0}, mLst[2] = {0}, mLc[2] = {0}, mRecU[2] = {0}, mLstU[2] = {0}, mLcU[2] = {0}, mScr = nullptr, mUp[2] = {0}, mStU = nullptr;
-    int padP = 0, lcN[2] = {1, 1}, lcUN[2] = {1, 1}; vector<cl_mem> pages; double used = 0, budget = 0, pageMax = 0;
+    bool bitsSet = false, compact = false; int rb = 2, ab = 2, padP = 0, lcN[2] = {1, 1}, lcUN[2] = {1, 1}; vector<cl_mem> pages; double used = 0, budget = 0, pageMax = 0;
     vector<cl_mem> allMem; bool failed = false; string err;
     vector<float> rIn[2], vOut;
     void bad(const string& m) { if (!failed) { failed = true; err = m; } }
@@ -91,7 +93,7 @@ struct Gpu {
         for (int r : roots) { rid[0][r] = ids++; rid[1][r] = ids++; vid[r] = ids++; lv[0].push_back(r); }
         for (size_t l = 0; l < lv.size(); l++) { vector<int> nx;
             for (int x : lv[l]) { all.push_back(x); Node& n = nodes[x]; if (n.type != ACTION) continue; int nA = (int)n.child.size(), p = n.player;
-                relOf[x] = (int)rel; rel += (2.0 * nA + 1) * (last ? nL[p] : nU[p]);
+                relOf[x] = (int)rel; rel += last ? blk(nA, nL[p]) : (2.0 * nA + 1) * nU[p];
                 for (int a = 0; a < nA; a++) { int c = n.child[a]; rid[p][c] = ids++; rid[1 - p][c] = rid[1 - p][x]; vid[c] = ids++; nx.push_back(c); } }
             if (!nx.empty()) lv.push_back(nx); }
         L.ids = ids; L.rel = rel; L.lev.assign(lv.size(), {});
@@ -135,7 +137,7 @@ struct Gpu {
         cl_int e = 0; cl_context_properties cp[3] = {CL_CONTEXT_PLATFORM, (cl_context_properties)dev.pl, 0}; cx = p_clCreateContext(cp, 1, &dev.id, nullptr, nullptr, &e); if (e) { err = "the graphics driver did not start (" + to_string(e) + ")"; return false; }
         q = p_clCreateCommandQueue(cx, dev.id, GPU_PROF ? CL_QUEUE_PROFILING_ENABLE : 0, &e); if (e) { err = "the graphics driver did not start (" + to_string(e) + ")"; return false; }
         int mxA = 1; for (auto& n : nodes) if (n.type == ACTION) mxA = max(mxA, (int)n.child.size()); mxA = mxA <= 4 ? 4 : mxA <= 6 ? 6 : 12;
-        { size_t z = GPU_OPTS.find("-DWG="); if (z != string::npos) wg = max(64, atoi(GPU_OPTS.c_str() + z + 5)); z = GPU_OPTS.find("-DJB="); if (z != string::npos) jb = atoi(GPU_OPTS.c_str() + z + 5); }
+        { size_t z = GPU_OPTS.find("-DWG="); if (z != string::npos) wg = max(64, atoi(GPU_OPTS.c_str() + z + 5)); z = GPU_OPTS.find("bits="); if (z != string::npos) { int v = atoi(GPU_OPTS.c_str() + z + 5); rb = v / 10; ab = v % 10; bitsSet = true; GPU_OPTS.erase(z, 7); } z = GPU_OPTS.find("-DJB="); if (z != string::npos) jb = atoi(GPU_OPTS.c_str() + z + 5); }
         D = maxDepth; SP = nSlots[D - 1]; SL = nSlots[D]; for (int p = 0; p < 2; p++) nB[p] = nH[p];
         // last street: boards, and each player's hands in order of strength on each
         vector<array<int, 2>> bd(SL); par.assign(SL, 0); ls0.assign(SP + 1, 0);
@@ -143,12 +145,15 @@ struct Gpu {
         else { for (int c1 = 0; c1 < 52; c1++) { if (onBoard[c1] || rep1[c1] != c1) continue; int t = slot1[c1]; for (int c = 0; c < 52; c++) if (!onBoard[c] && c != c1 && rep2[c1][c] == c) { int s = slot2[c1][c]; bd[s] = {c1, c}; par[s] = t; ls0[t + 1] = max(ls0[t + 1], s + 1); } } }
         for (int p = 0; p < 2; p++) { int m = 0; for (auto& b : bd) { int d[2] = {b[0], b[1]}; m = max(m, (int)sdTab[sdKey(D, d)].ord[p].size()); } nL[p] = (m + 15) / 16 * 16; nU[p] = (nB[p] + 15) / 16 * 16; }
         NSU = (max(nB[0], nB[1]) + 15) / 16 * 16; NSL = max(nL[0], nL[1]);
+        budget = GPU_MEM_MB > 0 ? GPU_MEM_MB * 1048576 : dev.cpu ? 2e9 : dev.mem * 0.84 - 150e6;      // measured: past about 85% of a 6 GB card Windows starts moving memory off it and it gets four times slower
+        if (GPU_OPTS.find("bits") == string::npos && !bitsSet) { double need = 0; for (auto& n : nodes) if (n.type == ACTION) need += (2.0 * n.child.size() + 1) * (n.depth == D ? (double)nL[n.player] * SL : (double)nU[n.player] * nSlots[n.depth]) * 2;
+            need += 130e6 + SL * 45.0 * NSL; compact = need > budget; if (compact) rb = ab = 1; }
         const int q4 = 4 * wg, pn = (NSL + wg - 1) / wg * wg; for (int p = 0; p < 2; p++) { lcN[p] = (2 * NSL + q4 - 1) / q4 * q4; lcUN[p] = (2 * NSU + q4 - 1) / q4 * q4; } padP = pn;
-        pr = p_clCreateProgramWithSource(cx, 1, &GPU_SRC, nullptr, &e); string opt = "-DCLN=" + to_string(lcN[0]) + " -DCLNU=" + to_string(lcUN[0]) + " -DPN=" + to_string(pn) + " -DNSLAST=" + to_string(NSL) + " -DNSUP=" + to_string(NSU) + " -cl-mad-enable -DMAXA=" + to_string(mxA) + " " + GPU_OPTS;
+        pr = p_clCreateProgramWithSource(cx, 1, &GPU_SRC, nullptr, &e); string opt = "-DCLN=" + to_string(lcN[0]) + " -DCLNU=" + to_string(lcUN[0]) + " -DPN=" + to_string(pn) + " -DNSLAST=" + to_string(NSL) + " -DNSUP=" + to_string(NSU) + tops() + " -DRB=" + to_string(rb) + " -DAB=" + to_string(ab) + " -cl-mad-enable -DMAXA=" + to_string(mxA) + " " + GPU_OPTS;
         bool built = !e && p_clBuildProgram(pr, 1, &dev.id, opt.c_str(), nullptr, nullptr) == CL_SUCCESS;
         if (!e && !built) { opt += " -DNOHINT"; p_clReleaseProgram(pr); pr = p_clCreateProgramWithSource(cx, 1, &GPU_SRC, nullptr, &e); built = !e && p_clBuildProgram(pr, 1, &dev.id, opt.c_str(), nullptr, nullptr) == CL_SUCCESS; }      // some drivers do not know the loop hint
         if (!built) { size_t n = 0; p_clGetProgramBuildInfo(pr, dev.id, CL_PROGRAM_BUILD_LOG, 0, nullptr, &n); string lg(n, 0); if (n) p_clGetProgramBuildInfo(pr, dev.id, CL_PROGRAM_BUILD_LOG, n, &lg[0], nullptr); fprintf(stderr, "%s\n", lg.c_str()); err = "the graphics driver could not build the solver"; return false; }
-        const char* kn[NK] = {"fwd", "bwd", "bopp", "deal", "chance", "sd", "fold", "foldu"}; for (int x = 0; x < NK; x++) { k[x] = p_clCreateKernel(pr, kn[x], &e); if (e) { err = string("missing GPU program ") + kn[x]; return false; } }
+        const char* kn[NK] = {"fwd", "bwd", "bopp", "deal", "chance", "sd", "fold", "foldu", "fwdu", "bwdu"}; for (int x = 0; x < NK; x++) { k[x] = p_clCreateKernel(pr, kn[x], &e); if (e) { err = string("missing GPU program ") + kn[x]; return false; } }
 
         parentOf.assign(nodes.size(), -1); for (size_t x = 0; x < nodes.size(); x++) for (int c : nodes[x].child) parentOf[c] = (int)x;
         vid.assign(nodes.size(), -1); rid[0] = rid[1] = vid; relOf.assign(nodes.size(), 0);
@@ -182,7 +187,7 @@ struct Gpu {
         for (int d = 0; d < D; d++) { mkLists(roots, up[d], false); chN[d].clear(); for (size_t x = 0; x < nodes.size(); x++) if (nodes[x].type == CHANCE && nodes[x].depth == d) chN[d].push_back((int)x); roots.clear(); for (int c : chN[d]) roots.push_back(nodes[c].child[0]);
             up[d].deal = up[d].ch = (int)(tbl.size() / GE); up[d].nroot = 0; }
         if (D == 2) linkRoots(chN[0], up[1]);
-        double wantScr = GPU_BATCH_MB > 0 ? GPU_BATCH_MB * 1048576 : 96e6; budget = GPU_MEM_MB > 0 ? GPU_MEM_MB * 1048576 : dev.cpu ? 2e9 : dev.mem * 0.84 - 150e6;
+        double wantScr = GPU_BATCH_MB > 0 ? GPU_BATCH_MB * 1048576 : 96e6;
         if (chN[D - 1].empty()) { err = "no later street to solve"; return false; }
         auto cost = [&](int r) { double ids = 3; vector<int> st = {r}; while (!st.empty()) { int x = st.back(); st.pop_back(); if (nodes[x].type == ACTION) { ids += 2.0 * nodes[x].child.size(); for (int c : nodes[x].child) st.push_back(c); } } return ids; };
         for (size_t z = 0; z < chN[D - 1].size();) { Group g; double c = 0; while (z < chN[D - 1].size()) { double w = cost(nodes[chN[D - 1][z]].child[0]); if (!g.roots.empty() && (c + w) * SL * NSL * 4 > wantScr) break; c += w; g.chNode.push_back(chN[D - 1][z]); g.roots.push_back(nodes[chN[D - 1][z]].child[0]); z++; } groups.push_back(g); }
@@ -206,6 +211,8 @@ struct Gpu {
         share = gpuB / max(1.0, gpuB + cpuB); on = true; (void)cur; (void)keep;
         p_clFinish(q); return !failed;
     }
+    // the largest regret and average the 8-bit form has to hold, as powers of two
+    string tops() const { double w = 0; for (int p = 0; p < 2; p++) { double t = 0; for (auto& h : hands[p]) t += h.w; w = max(w, t); } char b[96]; snprintf(b, sizeof b, " -DRTOP=%.2ff -DATOP=1.0f", log2((POT + 2 * STACK) * w * 8) - 7); return b; }
     double share = 1;
     void linkRoots(const vector<int>& ch, Lists& L) {      // e: up reach / reach here for each player, value here / value above
         L.deal = L.ch = (int)(tbl.size() / GE); L.nroot = (int)ch.size();
@@ -214,13 +221,13 @@ struct Gpu {
     enum { G_CFR = 0, G_BR = 1 };
     void forward(const Lists& L, int i, int mode, bool last, int S, cl_uint base, cl_mem st, cl_mem scr, float strD, cl_uint seed) {
         for (auto& lv : L.lev) for (auto& v : lv) { int own = v.p == i; if (own && mode == G_BR) continue; int n = last ? nL[v.p] : nU[v.p];
-            A{*this, k[K_FWD]}(mTbl)(v.ls)(n)(S)(last ? NSL : NSU)(base)(st)(scr)(own)((int)(mode == G_BR))(seed); go(K_FWD, n / 4, S, own ? v.own : v.cnt); } }
+            const int kf = last ? K_FWD : K_FWDU; A{*this, k[kf]}(mTbl)(v.ls)(n)(S)(last ? NSL : NSU)(base)(st)(scr)(own)((int)(mode == G_BR))(seed); go(kf, n / 4, S, own ? v.own : v.cnt); } }
     void backward(const Lists& L, int i, int mode, bool last, int S, int s0, cl_uint base, cl_mem st, cl_mem scr, float pd, float nd, float strD, cl_uint seed) {
         int n = last ? nL[i] : nU[i], o = 1 - i, NS = last ? NSL : NSU;
         if (L.nsd[i]) { const int no = nL[o], pn = padP; A{*this, k[K_SD]}(mTbl)(L.sd[i])(L.nsd[i])(n)(S)(s0)(NS)(mRec[i])(mLst[o])(mLc[o])(scr).loc((size_t)(pn + 1) * 4).loc((size_t)(lcN[o] + 1) * 4).loc(52 * 8).loc((size_t)wg * 8)(no); goSD(K_SD, (L.nsd[i] + jb - 1) / jb, S); }
         if (L.nfo[i]) { const int cn = last ? lcN[o] : lcUN[o], fk = last ? K_FOLD : K_FOLDU; A{*this, k[fk]}(mTbl)(L.fo[i])(L.nfo[i])(n)(S)(s0)(NS)(last ? mRec[i] : mRecU[i])(last ? mLst[o] : mLstU[o])(last ? mLc[o] : mLcU[o])(scr).loc((size_t)(cn + 1) * 4).loc(52 * 4).loc((size_t)wg * 4).loc((size_t)(NSU + wg) * 4)(last ? nL[o] : nU[o]); goSD(fk, (L.nfo[i] + jb - 1) / jb, S); }
         for (size_t l = L.lev.size(); l-- > 0;) for (auto& v : L.lev[l]) {
-            if (v.p == i) { A{*this, k[K_BWD]}(mTbl)(v.ls)(n)(S)(NS)(base)(st)(scr)((int)(mode == G_BR))(pd)(nd)(strD)(seed); go(K_BWD, n / 4, S, v.cnt); }
+            if (v.p == i) { const int kb = last ? K_BWD : K_BWDU; A{*this, k[kb]}(mTbl)(v.ls)(n)(S)(NS)(base)(st)(scr)((int)(mode == G_BR))(pd)(nd)(strD)(seed); go(kb, n / 4, S, v.cnt); }
             else { A{*this, k[K_BOPP]}(mTbl)(v.ls)(n)(S)(NS)(scr); go(K_BOPP, n / 4, S, v.cnt); } } }
     void doDeal(const Lists& L, int d, int i, int mode, int S, int s0, cl_mem from, cl_mem to) { bool last = d + 1 == D;
         for (int p = 0; p < 2; p++) { if (mode == G_BR && p == i) continue; int n = last ? nL[p] : nB[p], NS = last ? NSL : NSU; A{*this, k[K_DEAL]}(mTbl)(L.deal)(n)(S)(s0)(NS)(nSlots[d])(NSU)(mPar[d])(n)(mOrd[last][p])(from)(to)(2 * p); go(K_DEAL, NS, L.nroot, S); } }
@@ -255,18 +262,19 @@ struct Gpu {
     vector<float> cpuOut;
 
     // ---- after the solve: bring the average strategies back for the result screens
-    void store(int x, int slot, const uint16_t* b, int n, const uint16_t* ord) {
+    void store(int x, int slot, const uint16_t* b, int n, const uint16_t* ord, int RBy, int ABy) {
         Node& nd = nodes[x]; int p = nd.player, nA = (int)nd.child.size(), nh = nB[p]; size_t off = (size_t)slot * nA * nh;
         if (COMP) nd.ssSc[slot] = 1;
-        for (int j = 0; j < n; j++) { int h = ord ? ord[j] : j; if (h == 0xFFFF || h >= nh) continue; float s = 0; for (int a = 0; a < nA; a++) s += b[(size_t)(nA + a) * n + j]; if (s <= 0) continue; float f = (COMP ? 32000.0f : 1.0f) / s;
-            for (int a = 0; a < nA; a++) { float v = b[(size_t)(nA + a) * n + j] * f; if (COMP) nd.ss16[off + (size_t)a * nh + h] = (int16_t)(v + 0.5f); else nd.ss[off + (size_t)a * nh + h] = v; } } }
+        const uint8_t* av = (const uint8_t*)b + (size_t)nA * n * RBy; auto at = [&](int a, int j) -> float { size_t z = (size_t)a * n + j; return ABy == 1 ? (float)av[z] : (float)((const uint16_t*)av)[z]; };
+        for (int j = 0; j < n; j++) { int h = ord ? ord[j] : j; if (h == 0xFFFF || h >= nh) continue; float s = 0; for (int a = 0; a < nA; a++) s += at(a, j); if (s <= 0) continue; float f = (COMP ? 32000.0f : 1.0f) / s;
+            for (int a = 0; a < nA; a++) { float v = at(a, j) * f; if (COMP) nd.ss16[off + (size_t)a * nh + h] = (int16_t)(v + 0.5f); else nd.ss[off + (size_t)a * nh + h] = v; } } }
     void inGroup(int r, vector<int>& out) { vector<int> st = {r}; while (!st.empty()) { int x = st.back(); st.pop_back(); if (nodes[x].type == ACTION) { out.push_back(x); for (int c : nodes[x].child) st.push_back(c); } } }
     bool download() {
         vector<uint16_t> t(upLen); if (p_clEnqueueReadBuffer(q, mStU, CL_TRUE, 0, upLen * 2, t.data(), 0, nullptr, nullptr)) { bad("copy from card"); return false; }
-        for (size_t x = 0; x < nodes.size(); x++) { Node& n = nodes[x]; if (n.type != ACTION || n.depth >= D) continue; int nn = nU[n.player]; size_t B = (2 * n.child.size() + 1) * nn; int S = nSlots[n.depth]; const uint16_t* b = t.data() + upBase[n.depth] + (size_t)relOf[x] * S; for (int s = 0; s < S; s++) store((int)x, s, b + s * B, nn, nullptr); }
+        for (size_t x = 0; x < nodes.size(); x++) { Node& n = nodes[x]; if (n.type != ACTION || n.depth >= D) continue; int nn = nU[n.player]; size_t B = (2 * n.child.size() + 1) * nn; int S = nSlots[n.depth]; const uint16_t* b = t.data() + upBase[n.depth] + (size_t)relOf[x] * S; for (int s = 0; s < S; s++) store((int)x, s, b + s * B, nn, nullptr, 2, 2); }
         for (auto& b : batches) { if (!b.gpu) continue; t.resize(b.len); if (p_clEnqueueReadBuffer(q, pages[b.page], CL_TRUE, (size_t)b.base * 2, b.len * 2, t.data(), 0, nullptr, nullptr)) { bad("copy from card"); return false; }
             vector<int> ns; for (int r : groups[b.g].roots) inGroup(r, ns);
-            pool.run((int)ns.size(), [&](int z) { int x = ns[z]; Node& n = nodes[x]; int nn = nL[n.player]; size_t B = (2 * n.child.size() + 1) * nn; const uint16_t* p = t.data() + (size_t)relOf[x] * b.S; for (int s = 0; s < b.S; s++) store(x, b.s0 + s, p + s * B, nn, &ordH[n.player][(size_t)(b.s0 + s) * nn]); }); }
+            pool.run((int)ns.size(), [&](int z) { int x = ns[z]; Node& n = nodes[x]; int nn = nL[n.player]; size_t B = (size_t)blk((int)n.child.size(), nn); const uint16_t* p = t.data() + (size_t)relOf[x] * b.S; for (int s = 0; s < b.S; s++) store(x, b.s0 + s, p + s * B, nn, &ordH[n.player][(size_t)(b.s0 + s) * nn], rb, ab); }); }
         return true;
     }
 };

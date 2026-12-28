@@ -85,7 +85,7 @@ function ploRangeKeep(){if(isPLO()&&$("shRange").classList.contains("on"))RANGES
 function initRanges(){RANGES=ST.rt.map(t=>{if(isPLO())return{plo:true,text:t};try{return mkRange(t)}catch(e){return mkRange("")}})}
 
 function drawSetup(){
- $("coreNote").textContent="v34 · "+(NAT&&NATIVE.gpu?NATIVE.gpu+" · ":"")+(MT_OK?HC+" cores":"1 core");
+ $("coreNote").textContent="v35 · "+(NAT&&NATIVE.gpu?NATIVE.gpu+" · ":"")+(MT_OK?HC+" cores":"1 core");
  $("spotName").textContent=ST.spotName;$("spotSub").textContent=ST.spotSub;$("libBtn").style.display=isPLO()?"none":"";
  $("gamePanel").style.display=NAT?"":"none";$("games").innerHTML=GAMES.map(([k,l])=>'<button class="chip'+(ST.game==k?" on":"")+'" data-game="'+k+'">'+l+'</button>').join("");
  $("gameNote").textContent=isPLO()?"Pot-limit: no bet or raise is bigger than the pot, and a hand uses exactly two of its hole cards. Every street stops at the flop accuracy target below.":"";

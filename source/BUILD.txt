@@ -1,4 +1,4 @@
-Desktop build commands (v34, graphics card)
+Desktop build commands (v35, graphics card)
 ============================
 Run inside this folder. Needs Python 3 and: pip install ziglang
 

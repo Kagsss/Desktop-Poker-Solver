@@ -1,7 +1,7 @@
 POSTFLOP SOLVER - desktop app
 =============================
 
-The top right of the setup screen should say "v34", your graphics card and your core count.
+The top right of the setup screen should say "v35", your graphics card and your core count.
 
 Start it
 --------
@@ -19,6 +19,15 @@ error, use PostflopSolver_oldcpu.exe.
 Moving from v29: if you already started a flop-list run in the v29 folder,
 move its "solves" folder into this folder (or run the .bat here and it
 starts fresh). The saved files and the solving engine are the same as v29.
+
+New in v35: bigger trees on the graphics card
+---------------------------------------------
+When a flop tree is too big for the card, the river is now stored in less than
+half the space, so far more of it runs on the card. The solver only does this
+when it has to; the line under the title says "compact storage" when it does.
+Exploitability is still measured on the strategies you see.
+Close games and other programs that use the graphics card before a big solve:
+if the card's memory runs over, it slows down about four times.
 
 New in v34: solving on the graphics card
 ----------------------------------------

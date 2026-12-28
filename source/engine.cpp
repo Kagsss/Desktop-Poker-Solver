@@ -747,7 +747,7 @@ EXPORT(e_alloc) int e_alloc() {
 #ifdef USE_GPU
     if (GPU_ON) {
         char b[256];
-        if (gpu.init()) { snprintf(b, sizeof b, gpu.share > 0.9999 ? "Solving on %s, %.1f GB of its memory" : "Solving on %s, %.1f GB of its memory, and %.0f%% of the tree on the processor", gpu.dev.name.c_str(), gpu.used / 1073741824.0, (1 - gpu.share) * 100); gpuMsg = b; if (!gpu.cpuT.empty() && !allocStore(3, maxDepth)) return 0; }
+        if (gpu.init()) { int k = snprintf(b, sizeof b, "Solving on %s, %.1f GB of its memory", gpu.dev.name.c_str(), gpu.used / 1073741824.0); if (gpu.compact) k += snprintf(b + k, sizeof b - k, ", compact storage"); if (gpu.share < 0.9999) snprintf(b + k, sizeof b - k, ", and %.0f%% of the tree on the processor", (1 - gpu.share) * 100); gpuMsg = b; if (!gpu.cpuT.empty() && !allocStore(3, maxDepth)) return 0; }
         else { gpuMsg = "Solving on the processor: " + gpu.err; if (gpu.cx) gpu.release(); GPU_ON = 0; if (!allocStore(3, 0)) return 0; }
     }
 #endif

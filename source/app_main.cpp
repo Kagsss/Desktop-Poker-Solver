@@ -263,7 +263,7 @@ static int timeOne(int argc, char** argv) {
         if (target > 0) { while (it < 1000) { it = e_iterate(); if (it % 20 == 0) { sc = e_exploit(); if (sc <= target) break; } } } else while (it < iters) it = e_iterate();
         double t3 = nowSecs(); solve = t3 - t1; if (sc < 0) sc = e_exploit(); double t4 = nowSecs(); int la = gpu.launches; e_finish(); double t5 = nowSecs();
         char b[900]; snprintf(b, sizeof b, "%s | tree %.0f MB | start %.2fs | first pass %.3fs | %.4f s per iteration | %d iterations %.2fs | check %.3fs | %.4f%% of pot | EV %.4f %.4f | results %.2fs | launches %d | %s", label.c_str(), needBytes / 1048576.0, t1 - t0, t2 - t1, (t3 - t2) / max(1, it - 1), it, solve, t4 - t3, sc, e_ev(0), e_ev(1), t5 - t4, la, gpuMsg.c_str()); say(b);
-        if (GPU_PROF) { const char* nm[] = {"fwd", "bwd", "bopp", "deal", "chance", "sd", "fold", "foldu"}; string o = "   seconds per iteration:"; double tot = 0; for (int x = 0; x < Gpu::NK; x++) { snprintf(b, sizeof b, " %s %.4f (%d)", nm[x], gpu.tk[x] / it, gpu.nk[x] / it); o += b; tot += gpu.tk[x] / it; } snprintf(b, sizeof b, " | total on card %.4f", tot); say(o + b); } }
+        if (GPU_PROF) { const char* nm[] = {"fwd", "bwd", "bopp", "deal", "chance", "sd", "fold", "foldu", "fwdu", "bwdu"}; string o = "   seconds per iteration:"; double tot = 0; for (int x = 0; x < Gpu::NK; x++) { snprintf(b, sizeof b, " %s %.4f (%d)", nm[x], gpu.tk[x] / it, gpu.nk[x] / it); o += b; tot += gpu.tk[x] / it; } snprintf(b, sizeof b, " | total on card %.4f", tot); say(o + b); } }
     catch (std::exception& e) { say(label + ": " + e.what()); return 5; } return 0; }
 static int runChild(const vector<string>& args) {
 #ifdef _WIN32
@@ -380,8 +380,8 @@ int main(int argc, char** argv) {
         go("turn.spot", "", "turn, processor", 100, 0); go("turn.spot", "gpu = 1", "turn, card", 100, 0);
         for (const char* mb : {"96"}) go("flop.spot", string("gpu = 1\ngpu_batch_mb = ") + mb, "flop, card", 20, 0);
         go("flop.spot", "", "flop, processor", 10, 0);
-        go("bigflop.spot", "gpu = 1", "big flop, card", 8, 0); go("bigflop.spot", "", "big flop, processor", 5, 0);
-        go("flop.spot", "gpu = 1", "flop to 0.5%, card", 0, 0.5);
+        go("detailed.spot", "gpu = 1", "Detailed flop, card", 10, 0); go("detailed.spot", "", "Detailed flop, processor", 5, 0);
+        go("detailed.spot", "gpu = 1", "Detailed flop to 0.5%, card", 0, 0.5);
         { ofstream f(out, ios::app); f << "finished\n"; } printf("\nDone. The results are in gpu_test_result.txt\n"); return 0; }
     if (argc >= 3 && string(argv[1]) == "--batch") { int rc = batchMain(argv[2]);
 #ifdef _WIN32

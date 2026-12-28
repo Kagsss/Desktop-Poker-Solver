@@ -20,12 +20,74 @@ inline float4 rnd(uint i, uint seed){ uint4 z=((uint4)(i,i+1,i+2,i+3)+seed)*0x9E
 #define US4(p) ((__global ushort4*)(p))
 #define F4(p) ((__global float4*)(p))
 
+// How one decision point is stored: regrets, then the average, then one scale of each per hand. RB and AB are bytes per number.
+// With 8-bit numbers both scales share one byte: 15 steps of a factor 4 below a fixed top (RTOP, ATOP). 16-bit numbers use whole powers of two.
+#ifndef RB
+#define RB 2
+#endif
+#ifndef AB
+#define AB 2
+#endif
+#ifndef RTOP
+#define RTOP 12.0f
+#endif
+#ifndef ATOP
+#define ATOP 1.0f
+#endif
+inline float4 q_sc(uint4 e,float top){ return select(native_exp2(convert_float4(e)*2.0f+(top-30.0f)),(float4)(0.0f),e==(uint4)(0u)); }
+inline float4 q_inv(uint4 e,float top){ return select(native_exp2((30.0f-top)-convert_float4(e)*2.0f),(float4)(0.0f),e==(uint4)(0u)); }
+inline uint4 q_for(float4 mx,float bits,float top){ float4 t=clamp(ceil((native_log2(fmax(mx,(float4)(1e-30f)))-bits-top)*0.5f+15.0f),1.0f,15.0f); return select(convert_uint4(t),(uint4)(0u),mx<=0.0f); }
+inline uint4 x8(uint4 v){ return (v&15u)|((v&0xF0u)<<4); }
+#define B8 ((__global uchar*)b)
+#define R16L(a) convert_float4(*(__global short4*)(b+(a)*n+h))
+#define R16S(a,v) *(__global short4*)(b+(a)*n+h)=convert_short4(convert_int4(floor(fmin(v,(float4)(32767.0f)))))
+#define R8L(a) convert_float4(*(__global char4*)(B8+(a)*n+h))
+#define R8S(a,v) *(__global char4*)(B8+(a)*n+h)=convert_char4(convert_int4(clamp(floor(v),-128.0f,127.0f)))
+#define A16L(o) convert_float4(*(__global ushort4*)(B8+(o)+2*h))
+#define A16S(o,v) *(__global ushort4*)(B8+(o)+2*h)=convert_ushort4(convert_int4(fmin(v,(float4)(65535.0f))))
+#define A8L(o) convert_float4(*(__global uchar4*)(B8+(o)+h))
+#define A8S(o,v) *(__global uchar4*)(B8+(o)+h)=convert_uchar4(convert_int4(fmin(v,(float4)(255.0f))))
+#if RB==1
+#define EXL(K) x8(convert_uint4(*(__global uchar4*)(B8+(K)*n*2+h)))
+#define EXS(K,v) { uint4 w_=(v); *(__global uchar4*)(B8+(K)*n*2+h)=convert_uchar4((w_&15u)|((w_>>4)&0xF0u)); }
+#define BLK(k) (((k)*2+1)*n/2)
+#else
+#define EXL(K) convert_uint4(*(__global ushort4*)(b+2*(K)*n+h))
+#define EXS(K,v) *(__global ushort4*)(b+2*(K)*n+h)=convert_ushort4(v)
+#define BLK(k) ((2*(k)+1)*n)
+#endif
+#if RB==1
+#define LDR(a) R8L(a)
+#define STR(a,v) R8S(a,v)
+#define RSC(e) q_sc(e,RTOP)
+#define RINV(e) q_inv(e,RTOP)
+#define RFOR(m) q_for(m,6.99f,RTOP)
+#else
+#define LDR(a) R16L(a)
+#define STR(a,v) R16S(a,v)
+#define RSC(e) sc_of(e)
+#define RINV(e) inv_of(e)
+#define RFOR(m) sc_for(m,15)
+#endif
+#if AB==1
+#define LDA(a,K) A8L((K)*n*RB+(a)*n)
+#define STA(a,K,v) A8S((K)*n*RB+(a)*n,v)
+#define ASC(e) q_sc(e,ATOP)
+#define AINV(e) q_inv(e,ATOP)
+#define AFOR(m) q_for(m,7.99f,ATOP)
+#else
+#define LDA(a,K) A16L((K)*n*RB+(a)*n*2)
+#define STA(a,K,v) A16S((K)*n*RB+(a)*n*2,v)
+#define ASC(e) sc_of(e)
+#define AINV(e) inv_of(e)
+#define AFOR(m) sc_for(m,16)
+#endif
 // ---- forward: reach of the acting player after each action
 #define FWD(K) inline void fwd##K(__global const int* e,int n,int S,int NS,int h,int s,__global ushort* b,__global float* scr,int own,int useAvg,uint seed){ \
   float4 x[K]; float4 sum=(float4)(0.0f); \
   float4 r=*F4(scr+(e[2]*S+s)*NS+h); \
-  if(useAvg){ UNROLL for(int a=0;a<K;a++){ x[a]=convert_float4(*US4(b+(K+a)*n+h)); sum+=x[a]; } } \
-  else { UNROLL for(int a=0;a<K;a++){ x[a]=fmax(convert_float4(as_short4(*US4(b+a*n+h))),(float4)(0.0f)); sum+=x[a]; } } \
+  if(useAvg){ UNROLL for(int a=0;a<K;a++){ x[a]=LDA(a,K); sum+=x[a]; } } \
+  else { UNROLL for(int a=0;a<K;a++){ x[a]=fmax(LDR(a),(float4)(0.0f)); sum+=x[a]; } } \
   int4 ok=sum>0.0f; float4 m=select((float4)(0.0f),r/sum,ok), u=select(r*(1.0f/K),(float4)(0.0f),ok); \
   UNROLL for(int a=0;a<K;a++) x[a]=x[a]*m+u; \
   UNROLL for(int a=0;a<K;a++) if(!own||((e[3]>>a)&1)) *F4(scr+(e[8+a]*S+s)*NS+h)=x[a]; }
@@ -34,19 +96,19 @@ inline float4 rnd(uint i, uint seed){ uint4 z=((uint4)(i,i+1,i+2,i+3)+seed)*0x9E
 #define BWD(K) inline void bwd##K(__global const int* e,int n,int S,int NS,int h,int s,__global ushort* b,__global float* scr,int br,float posD,float negD,float strD,uint seed){ \
   float4 v[K]; UNROLL for(int a=0;a<K;a++) v[a]=*F4(scr+(e[20+a]*S+s)*NS+h); \
   if(br){ float4 m=v[0]; UNROLL for(int a=1;a<K;a++) m=fmax(m,v[a]); *F4(scr+(e[4]*S+s)*NS+h)=m; return; } \
-  float4 x[K]; float4 sum=(float4)(0.0f), V=(float4)(0.0f), W=(float4)(0.0f); uint4 ex=convert_uint4(*US4(b+2*K*n+h)); float4 sc=sc_of(ex&255u); \
-  UNROLL for(int a=0;a<K;a++){ x[a]=convert_float4(as_short4(*US4(b+a*n+h))); float4 p=fmax(x[a],(float4)(0.0f)); sum+=p; V+=v[a]*p; W+=v[a]; } \
+  float4 x[K]; float4 sum=(float4)(0.0f), V=(float4)(0.0f), W=(float4)(0.0f); uint4 ex=EXL(K); float4 sc=RSC(ex&255u); \
+  UNROLL for(int a=0;a<K;a++){ x[a]=LDR(a); float4 p=fmax(x[a],(float4)(0.0f)); sum+=p; V+=v[a]*p; W+=v[a]; } \
   V=select(W*(1.0f/K),V/sum,sum>0.0f); \
   *F4(scr+(e[4]*S+s)*NS+h)=V; float4 mx=(float4)(0.0f); \
-  { float4 r=*F4(scr+(e[2]*S+s)*NS+h); int4 ok=sum>0.0f; float4 m=select((float4)(0.0f),r/sum,ok), u=select(r*(1.0f/K),(float4)(0.0f),ok), as=sc_of(ex>>8)*strD, y[K]; \
-    UNROLL for(int a=0;a<K;a++){ y[a]=convert_float4(*US4(b+(K+a)*n+h))*as+fmax(x[a],(float4)(0.0f))*m+u; mx=fmax(mx,y[a]); } \
-    uint4 ne=sc_for(mx,16); float4 iv=inv_of(ne); \
-    UNROLL for(int a=0;a<K;a++) *US4(b+(K+a)*n+h)=convert_ushort4(convert_int4(fmin(y[a]*iv+rnd((uint)(e[5]+s*131+a*n+h),seed),(float4)(65535.0f)))); \
+  { float4 r=*F4(scr+(e[2]*S+s)*NS+h); int4 ok=sum>0.0f; float4 m=select((float4)(0.0f),r/sum,ok), u=select(r*(1.0f/K),(float4)(0.0f),ok), as=ASC(ex>>8)*strD, y[K]; \
+    UNROLL for(int a=0;a<K;a++){ y[a]=LDA(a,K)*as+fmax(x[a],(float4)(0.0f))*m+u; mx=fmax(mx,y[a]); } \
+    uint4 ne=AFOR(mx); float4 iv=AINV(ne); \
+    UNROLL for(int a=0;a<K;a++) STA(a,K,y[a]*iv+rnd((uint)(e[5]+s*131+a*n+h),seed)); \
     ex=ne<<8; mx=(float4)(0.0f); } \
   UNROLL for(int a=0;a<K;a++){ x[a]=x[a]*sc*select((float4)(negD),(float4)(posD),x[a]>0.0f)+v[a]-V; mx=fmax(mx,fabs(x[a])); } \
-  uint4 ne=sc_for(mx,15); float4 iv=inv_of(ne); \
-  UNROLL for(int a=0;a<K;a++) *US4(b+a*n+h)=as_ushort4(convert_short4(convert_int4(floor(fmin(x[a]*iv+rnd((uint)(e[5]+s*131+a*n+h),seed^0x5bd1e995u),(float4)(32767.0f)))))); \
-  *US4(b+2*K*n+h)=convert_ushort4(ex|ne); }
+  uint4 ne=RFOR(mx); float4 iv=RINV(ne); \
+  UNROLL for(int a=0;a<K;a++) STR(a,x[a]*iv+rnd((uint)(e[5]+s*131+a*n+h),seed^0x5bd1e995u)); \
+  EXS(K,ex|ne); }
 
 #if MAXA>=12
 #define CASES(F,...) switch(e[1]){case 1:F##1(__VA_ARGS__);break;case 2:F##2(__VA_ARGS__);break;case 3:F##3(__VA_ARGS__);break;case 4:F##4(__VA_ARGS__);break;case 5:F##5(__VA_ARGS__);break;case 6:F##6(__VA_ARGS__);break;case 7:F##7(__VA_ARGS__);break;case 8:F##8(__VA_ARGS__);break;case 9:F##9(__VA_ARGS__);break;case 10:F##10(__VA_ARGS__);break;case 11:F##11(__VA_ARGS__);break;case 12:F##12(__VA_ARGS__);break;}
@@ -63,13 +125,66 @@ GEN(BWD)
 
 __kernel void fwd(__global const int* tbl,int ls,int n,int S,int NS,uint base,__global ushort* st,__global float* scr,int own,int useAvg,uint seed){
   int h=4*(int)get_global_id(0), s=get_global_id(1); if(h>=n) return; __global const int* e=tbl+(ls+(int)get_global_id(2))*E;
-  __global ushort* b=st+(base+(uint)e[0]*(uint)S+(uint)s*(uint)((2*e[1]+1)*n));
+  __global ushort* b=st+(base+(uint)e[0]*(uint)S+(uint)s*(uint)BLK(e[1]));
   CASES(fwd,e,n,S,NS,h,s,b,scr,own,useAvg,seed) }
 
 __kernel void bwd(__global const int* tbl,int ls,int n,int S,int NS,uint base,__global ushort* st,__global float* scr,int br,float posD,float negD,float strD,uint seed){
   int h=4*(int)get_global_id(0), s=get_global_id(1); if(h>=n) return; __global const int* e=tbl+(ls+(int)get_global_id(2))*E;
-  __global ushort* b=st+(base+(uint)e[0]*(uint)S+(uint)s*(uint)((2*e[1]+1)*n));
+  __global ushort* b=st+(base+(uint)e[0]*(uint)S+(uint)s*(uint)BLK(e[1]));
   CASES(bwd,e,n,S,NS,h,s,b,scr,br,posD,negD,strD,seed) }
+
+// ---- the same for the earlier streets, which always keep 16 bits
+#define EXLu(K) convert_uint4(*(__global ushort4*)(b+2*(K)*n+h))
+#define EXSu(K,v) *(__global ushort4*)(b+2*(K)*n+h)=convert_ushort4(v)
+#define BLKu(k) ((2*(k)+1)*n)
+#define LDRu(a) R16L(a)
+#define STRu(a,v) R16S(a,v)
+#define LDAu(a,K) A16L((K)*n*2+(a)*n*2)
+#define STAu(a,K,v) A16S((K)*n*2+(a)*n*2,v)
+#define RSCu(e) sc_of(e)
+#define ASCu(e) sc_of(e)
+#define RINVu(e) inv_of(e)
+#define AINVu(e) inv_of(e)
+#define RFORu(m) sc_for(m,15)
+#define AFORu(m) sc_for(m,16)
+#define FWDU(K) inline void fwdu##K(__global const int* e,int n,int S,int NS,int h,int s,__global ushort* b,__global float* scr,int own,int useAvg,uint seed){ \
+  float4 x[K]; float4 sum=(float4)(0.0f); \
+  float4 r=*F4(scr+(e[2]*S+s)*NS+h); \
+  if(useAvg){ UNROLL for(int a=0;a<K;a++){ x[a]=LDAu(a,K); sum+=x[a]; } } \
+  else { UNROLL for(int a=0;a<K;a++){ x[a]=fmax(LDRu(a),(float4)(0.0f)); sum+=x[a]; } } \
+  int4 ok=sum>0.0f; float4 m=select((float4)(0.0f),r/sum,ok), u=select(r*(1.0f/K),(float4)(0.0f),ok); \
+  UNROLL for(int a=0;a<K;a++) x[a]=x[a]*m+u; \
+  UNROLL for(int a=0;a<K;a++) if(!own||((e[3]>>a)&1)) *F4(scr+(e[8+a]*S+s)*NS+h)=x[a]; }
+
+#define BWDU(K) inline void bwdu##K(__global const int* e,int n,int S,int NS,int h,int s,__global ushort* b,__global float* scr,int br,float posD,float negD,float strD,uint seed){ \
+  float4 v[K]; UNROLL for(int a=0;a<K;a++) v[a]=*F4(scr+(e[20+a]*S+s)*NS+h); \
+  if(br){ float4 m=v[0]; UNROLL for(int a=1;a<K;a++) m=fmax(m,v[a]); *F4(scr+(e[4]*S+s)*NS+h)=m; return; } \
+  float4 x[K]; float4 sum=(float4)(0.0f), V=(float4)(0.0f), W=(float4)(0.0f); uint4 ex=EXLu(K); float4 sc=RSCu(ex&255u); \
+  UNROLL for(int a=0;a<K;a++){ x[a]=LDRu(a); float4 p=fmax(x[a],(float4)(0.0f)); sum+=p; V+=v[a]*p; W+=v[a]; } \
+  V=select(W*(1.0f/K),V/sum,sum>0.0f); \
+  *F4(scr+(e[4]*S+s)*NS+h)=V; float4 mx=(float4)(0.0f); \
+  { float4 r=*F4(scr+(e[2]*S+s)*NS+h); int4 ok=sum>0.0f; float4 m=select((float4)(0.0f),r/sum,ok), u=select(r*(1.0f/K),(float4)(0.0f),ok), as=ASCu(ex>>8)*strD, y[K]; \
+    UNROLL for(int a=0;a<K;a++){ y[a]=LDAu(a,K)*as+fmax(x[a],(float4)(0.0f))*m+u; mx=fmax(mx,y[a]); } \
+    uint4 ne=AFORu(mx); float4 iv=AINVu(ne); \
+    UNROLL for(int a=0;a<K;a++) STAu(a,K,y[a]*iv+rnd((uint)(e[5]+s*131+a*n+h),seed)); \
+    ex=ne<<8; mx=(float4)(0.0f); } \
+  UNROLL for(int a=0;a<K;a++){ x[a]=x[a]*sc*select((float4)(negD),(float4)(posD),x[a]>0.0f)+v[a]-V; mx=fmax(mx,fabs(x[a])); } \
+  uint4 ne=RFORu(mx); float4 iv=RINVu(ne); \
+  UNROLL for(int a=0;a<K;a++) STRu(a,x[a]*iv+rnd((uint)(e[5]+s*131+a*n+h),seed^0x5bd1e995u)); \
+  EXSu(K,ex|ne); }
+
+GEN(FWDU)
+GEN(BWDU)
+
+__kernel void fwdu(__global const int* tbl,int ls,int n,int S,int NS,uint base,__global ushort* st,__global float* scr,int own,int useAvg,uint seed){
+  int h=4*(int)get_global_id(0), s=get_global_id(1); if(h>=n) return; __global const int* e=tbl+(ls+(int)get_global_id(2))*E;
+  __global ushort* b=st+(base+(uint)e[0]*(uint)S+(uint)s*(uint)BLKu(e[1]));
+  CASES(fwdu,e,n,S,NS,h,s,b,scr,own,useAvg,seed) }
+
+__kernel void bwdu(__global const int* tbl,int ls,int n,int S,int NS,uint base,__global ushort* st,__global float* scr,int br,float posD,float negD,float strD,uint seed){
+  int h=4*(int)get_global_id(0), s=get_global_id(1); if(h>=n) return; __global const int* e=tbl+(ls+(int)get_global_id(2))*E;
+  __global ushort* b=st+(base+(uint)e[0]*(uint)S+(uint)s*(uint)BLKu(e[1]));
+  CASES(bwdu,e,n,S,NS,h,s,b,scr,br,posD,negD,strD,seed) }
 
 // opponent's decision: his actions are already in the reach, so the values just add up
 __kernel void bopp(__global const int* tbl,int ls,int n,int S,int NS,__global float* scr){
