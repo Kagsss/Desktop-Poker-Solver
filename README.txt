@@ -59,10 +59,6 @@ New in v31: everything in one build
 -----------------------------------
 The phone app and this app are now built from one set of code, so both
 have the same screens and options. Added to the desktop:
-- MTT ranges. "Library" opens Ranges with a Cash / MTT switch at the top.
-  MTT: stack, then Open / Vs open / Blind vs blind / Multiway / Hand calcs,
-  then the situation and position. "Use in the solver" loads a ready-made
-  spot or sends the chart to one player.
 - Sizes you pick for one solve. After you pick a turn or river card:
   "sizes you pick" opens a box per player and street; the solve uses
   exactly those. A turn or river solve on screen has "Re-solve this turn
@@ -172,5 +168,6 @@ The "source" folder
 One set of code for both apps. app.js, app.css and index.template.html are
 shared. build_page.py makes the desktop page (then compile app_main.cpp and
 page.cpp); build_phone.py makes the phone index.html with the phone engines
-in phone_engine. The mtt folder holds the MTT range data and the script
-that adds it during both builds. BUILD.txt has the exact build commands.
+in phone_engine. The mtt folder holds a script that adds a tournament chart
+browser when an mtt.json file with charts is put next to it; no charts are
+included. BUILD.txt has the exact build commands.

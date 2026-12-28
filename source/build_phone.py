@@ -11,7 +11,8 @@ h=h.replace('/*LIB*/',safe(open('library.json').read())).replace('/*WORKER*/',sa
 assert js.count('/*SW*/')==1
 h=h.replace('/*APP*/',safe(js.replace('/*SW*/',SW)))
 open(out+'/pre_mtt.html','w').write(h)
-subprocess.check_call([sys.executable,'mtt/inject.py',out+'/pre_mtt.html','mtt/mtt.json',out+'/index.html'])
+if os.path.exists('mtt/mtt.json'): subprocess.check_call([sys.executable,'mtt/inject.py',out+'/pre_mtt.html','mtt/mtt.json',out+'/index.html'])
+else: open(out+'/index.html','w',encoding='utf8').write(h)
 os.remove(out+'/pre_mtt.html')
 for f in ('sw.js','manifest.webmanifest','icon-192.png','icon-512.png'): open(out+'/'+f,'wb').write(open(f,'rb').read())
 print('phone page',os.path.getsize(out+'/index.html'))

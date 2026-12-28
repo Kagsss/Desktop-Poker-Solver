@@ -1,0 +1,9 @@
+source/page.cpp
+source/page.html
+source/page_pre_mtt.html
+source/mtt/mtt.json
+__pycache__/
+solves/
+gpu_test_result.txt
+gpu_prof_result.txt
+test/_run.tmp

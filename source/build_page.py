@@ -49,7 +49,8 @@ h=h.replace('<link rel="manifest" href="manifest.webmanifest">\n','')
 assert ')PAGEHTML"' not in h and '/*NATIVE_INFO*/null' in h
 open('page_pre_mtt.html','w').write(h)
 import subprocess,sys,os
-subprocess.check_call([sys.executable,'mtt/inject.py','page_pre_mtt.html','mtt/mtt.json','page.html'])
+if os.path.exists('mtt/mtt.json'): subprocess.check_call([sys.executable,'mtt/inject.py','page_pre_mtt.html','mtt/mtt.json','page.html'])
+else: open('page.html','w',encoding='utf8').write(h)      # no tournament charts: they are not part of the public source
 h=open('page.html',encoding='utf8').read(); os.remove('page_pre_mtt.html')
 assert ')PAGEHTML"' not in h
 open('page.cpp','w').write('const char* PAGE_HTML = R"PAGEHTML('+h+')PAGEHTML";\n')
