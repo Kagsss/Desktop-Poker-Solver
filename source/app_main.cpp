@@ -22,6 +22,7 @@ typedef int sock_t;
 #define CLOSESOCK close
 #define INVALID_SOCKET (-1)
 #endif
+#define USE_GPU
 #include "engine.cpp"
 extern const char* PAGE_HTML;
 
@@ -110,6 +111,7 @@ static int engineMain(int port) {
                 else if (r == "/ping") respond(c, 200, "text/plain", "ok");
                 else if (r == "/init") { int th = atoi(qp(path, "threads").c_str()); string j = e_init(body.c_str(), (int)body.size(), th > 0 ? th : 1); respond(c, 200, "application/json", j); }
                 else if (r == "/alloc") { int ok = 0; try { ok = e_alloc(); } catch (std::bad_alloc&) { ok = 0; } respond(c, 200, "text/plain", ok ? "1" : "0"); }
+                else if (r == "/device") respond(c, 200, "text/plain", gpuMsg);
                 else if (r == "/iterate") respond(c, 200, "text/plain", to_string(e_iterate()));
                 else if (r == "/exploit") { char b[64]; snprintf(b, sizeof b, "%.6f", e_exploit()); respond(c, 200, "text/plain", b); }
                 else if (r == "/finish") { e_finish(); respond(c, 200, "text/plain", "ok"); }
@@ -212,7 +214,7 @@ static int solveOne(int argc, char** argv) {      // --solve1 spot out threads t
     if (needBytes / 1048576.0 > memMB) { fprintf(stderr, "This tree needs %.0f MB and the limit is %.0f MB. Use fewer bet sizes.\n", needBytes / 1048576.0, memMB); return 3; }
     int ok = 0; try { ok = e_alloc(); } catch (std::bad_alloc&) { ok = 0; }
     if (!ok) { fprintf(stderr, "The computer would not give the solver %.0f MB.\n", needBytes / 1048576.0); return 3; }
-    printf("    %.0f MB, %d vs %d combos\n", needBytes / 1048576.0, nH[0], nH[1]); fflush(stdout);
+    printf("    %.0f MB, %d vs %d combos\n", needBytes / 1048576.0, nH[0], nH[1]); if (!gpuMsg.empty()) printf("    %s\n", gpuMsg.c_str()); fflush(stdout);
     int it = 0, next = 10, pIt = 0; double score = -1, pSc = 0;
     while (it < maxIters) { it = e_iterate();
         if (it >= next || it == maxIters) { score = e_exploit(); printf("\r    iteration %d, %.3f%% of pot, %s      ", it, score, hms(nowSecs() - t0).c_str()); fflush(stdout); if (score <= target) break;
@@ -250,6 +252,19 @@ static int solveOne(int argc, char** argv) {      // --solve1 spot out threads t
     printf("\r    done: %d iterations, %.3f%% of pot, %s, file %.1f MB            \n", it, score, hms(solveSecs).c_str(), o.size() / 1048576.0); fflush(stdout);
     return 0;
 }
+static int solveOneSafe(int argc, char** argv) { try { return solveOne(argc, argv); } catch (std::exception& e) { fprintf(stderr, "\n%s\n", e.what()); return 5; } }
+// ---------------------------------------------------------------- speed test: the same spot on the processor and on the graphics card
+//   solver.exe --time1 spot out label threads iters target      one timed solve, one line added to the file "out"
+static int timeOne(int argc, char** argv) {
+    g_noPause = true; if (argc < 8) return 2; string spotPath = argv[2], outPath = argv[3], label = argv[4]; int th = atoi(argv[5]), iters = atoi(argv[6]); double target = atof(argv[7]);
+    auto say = [&](const string& s) { printf("%s\n", s.c_str()); fflush(stdout); ofstream f(outPath, ios::app); f << s << "\n"; };
+    try { ifstream f(spotPath, ios::binary); stringstream ss; ss << f.rdbuf(); string spot = ss.str(); double t0 = nowSecs(); e_init(spot.c_str(), (int)spot.size(), th); if (!e_alloc()) { say(label + ": not enough memory"); return 3; }
+        double t1 = nowSecs(); e_iterate(); double t2 = nowSecs(); int it = 1; double sc = -1, solve = 0;
+        if (target > 0) { while (it < 1000) { it = e_iterate(); if (it % 20 == 0) { sc = e_exploit(); if (sc <= target) break; } } } else while (it < iters) it = e_iterate();
+        double t3 = nowSecs(); solve = t3 - t1; if (sc < 0) sc = e_exploit(); double t4 = nowSecs(); int la = gpu.launches; e_finish(); double t5 = nowSecs();
+        char b[900]; snprintf(b, sizeof b, "%s | tree %.0f MB | start %.2fs | first pass %.3fs | %.4f s per iteration | %d iterations %.2fs | check %.3fs | %.4f%% of pot | EV %.4f %.4f | results %.2fs | launches %d | %s", label.c_str(), needBytes / 1048576.0, t1 - t0, t2 - t1, (t3 - t2) / max(1, it - 1), it, solve, t4 - t3, sc, e_ev(0), e_ev(1), t5 - t4, la, gpuMsg.c_str()); say(b);
+        if (GPU_PROF) { const char* nm[] = {"fwd", "bwd", "bopp", "deal", "chance", "sd", "fold", "foldu"}; string o = "   seconds per iteration:"; double tot = 0; for (int x = 0; x < Gpu::NK; x++) { snprintf(b, sizeof b, " %s %.4f (%d)", nm[x], gpu.tk[x] / it, gpu.nk[x] / it); o += b; tot += gpu.tk[x] / it; } snprintf(b, sizeof b, " | total on card %.4f", tot); say(o + b); } }
+    catch (std::exception& e) { say(label + ": " + e.what()); return 5; } return 0; }
 static int runChild(const vector<string>& args) {
 #ifdef _WIN32
     string cl; for (auto& a : args) { if (!cl.empty()) cl += ' '; cl += "\"" + a + "\""; }
@@ -346,10 +361,28 @@ int main(int argc, char** argv) {
     WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
     { char b[MAX_PATH]; GetModuleFileNameA(NULL, b, MAX_PATH); selfPath = b; }
 #else
-    signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, getenv("PFS_GPU_ANY") ? SIG_DFL : SIG_IGN);
     { char b[4096]; ssize_t k = readlink("/proc/self/exe", b, sizeof b - 1); selfPath = k > 0 ? string(b, k) : argv[0]; }
 #endif
-    if (argc >= 2 && string(argv[1]) == "--solve1") return solveOne(argc, argv);
+    if (argc >= 2 && string(argv[1]) == "--solve1") return solveOneSafe(argc, argv);
+    if (argc >= 2 && string(argv[1]) == "--time1") return timeOne(argc, argv);
+    if (argc >= 3 && string(argv[1]) == "--gpuprof") { g_noPause = true; string dir = exeDir(), out = dir + "/gpu_prof_result.txt"; const string th = to_string(max(1u, thread::hardware_concurrency())); { ofstream f(out);
+#ifdef _WIN32
+            SYSTEM_POWER_STATUS ps; if (GetSystemPowerStatus(&ps)) f << "plugged in: " << (int)ps.ACLineStatus << ", battery " << (int)ps.BatteryLifePercent << "%\n";
+#endif
+        }
+        ifstream vf(argv[2]); string ln; while (getline(vf, ln)) { ln = trim(ln); size_t b1 = ln.find('|'); if (b1 == string::npos) continue; size_t b2 = ln.find('|', b1 + 1); string spot = trim(ln.substr(0, b1)), it = trim(ln.substr(b1 + 1, b2 - b1 - 1)), ex = trim(ln.substr(b2 + 1)), label = ln; for (auto& c : ex) if (c == ';') c = '\n';
+            ifstream f(dir + "/test/" + spot, ios::binary); stringstream ss; ss << f.rdbuf(); string t = dir + "/test/_run.tmp"; { ofstream w(t, ios::binary); w << ss.str() << "\n" << ex << "\n"; } runChild({selfPathG, "--time1", t, out, label, th, it, "0"}); }
+        ofstream f(out, ios::app); f << "finished\n"; printf("\nDone.\n"); return 0; }
+    if (argc >= 2 && string(argv[1]) == "--gputest") { g_noPause = true; string dir = exeDir(), out = dir + "/gpu_test_result.txt"; const string th = to_string(max(1u, thread::hardware_concurrency())); { GpuDev g; bool ok = gpuPick(g); ofstream f(out); f << (ok ? g.name + ", " + to_string((int)(g.mem / 1048576)) + " MB, largest block " + to_string((int)(g.maxAlloc / 1048576)) + " MB" : string("no graphics card found")) << ", " << th << " threads\n"; }
+        printf("Speed test: the same spots on the processor and on the graphics card.\nTakes a few minutes. Close other heavy programs and plug the laptop in.\n\n"); fflush(stdout);
+        auto go = [&](const string& spot, const string& extra, const string& label, int iters, double target) { ifstream f(dir + "/test/" + spot, ios::binary); stringstream ss; ss << f.rdbuf(); string t = dir + "/test/_run.tmp"; { ofstream w(t, ios::binary); w << ss.str() << "\n" << extra << "\n"; } char tg[32]; snprintf(tg, 32, "%.4g", target); runChild({selfPathG, "--time1", t, out, label, th, to_string(iters), tg}); std::error_code ec; fs::remove(t, ec); };
+        go("turn.spot", "", "turn, processor", 100, 0); go("turn.spot", "gpu = 1", "turn, card", 100, 0);
+        for (const char* mb : {"96"}) go("flop.spot", string("gpu = 1\ngpu_batch_mb = ") + mb, "flop, card", 20, 0);
+        go("flop.spot", "", "flop, processor", 10, 0);
+        go("bigflop.spot", "gpu = 1", "big flop, card", 8, 0); go("bigflop.spot", "", "big flop, processor", 5, 0);
+        go("flop.spot", "gpu = 1", "flop to 0.5%, card", 0, 0.5);
+        { ofstream f(out, ios::app); f << "finished\n"; } printf("\nDone. The results are in gpu_test_result.txt\n"); return 0; }
     if (argc >= 3 && string(argv[1]) == "--batch") { int rc = batchMain(argv[2]);
 #ifdef _WIN32
         printf("\nPress Enter to close this window."); fflush(stdout); getchar();
@@ -367,7 +400,8 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     if (browser) ShellExecuteA(NULL, "open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
 #endif
-    string page = PAGE_HTML; { char b[96]; snprintf(b, sizeof b, "{\"cores\":%d,\"memMB\":%.0f}", cores, memMB); size_t at = page.find("/*NATIVE_INFO*/null"); if (at != string::npos) page.replace(at, 19, b); }
+    GpuDev gd; bool hasGpu = gpuPick(gd); if (hasGpu) printf("  Graphics card: %s, %.1f GB.\n", gd.name.c_str(), gd.mem / 1073741824.0); else printf("  No separate graphics card found: solving on the processor.\n"); fflush(stdout);
+    string page = PAGE_HTML; { string nm = gd.name; for (const char* pre : {"NVIDIA ", "GeForce "}) if (nm.rfind(pre, 0) == 0) nm = nm.substr(strlen(pre)); char b[400]; snprintf(b, sizeof b, "{\"cores\":%d,\"memMB\":%.0f,\"gpu\":\"%s\"}", cores, memMB, hasGpu ? jsonEsc(nm).c_str() : ""); size_t at = page.find("/*NATIVE_INFO*/null"); if (at != string::npos) page.replace(at, 19, b); }
     vector<int> kids;
     for (;;) {
         sock_t c = ::accept(ls, nullptr, nullptr); if (c == INVALID_SOCKET) continue;

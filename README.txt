@@ -1,7 +1,7 @@
 POSTFLOP SOLVER - desktop app
 =============================
 
-The top right of the setup screen should say "v32" and your core count.
+The top right of the setup screen should say "v34", your graphics card and your core count.
 
 Start it
 --------
@@ -19,6 +19,20 @@ error, use PostflopSolver_oldcpu.exe.
 Moving from v29: if you already started a flop-list run in the v29 folder,
 move its "solves" folder into this folder (or run the .bat here and it
 starts fresh). The saved files and the solving engine are the same as v29.
+
+New in v34: solving on the graphics card
+----------------------------------------
+Setup screen, "Solve on": Graphics card (the default when there is one) or
+Processor. Flop and turn solves, re-solved turns and flop lists all use it.
+Omaha and single rivers always use the processor.
+- While it solves, the line under the title says what it is running on.
+- A tree bigger than the card's memory still works: the part that does not fit
+  is solved by the processor at the same time, so it gains less speed.
+- If the card cannot be used, the solve runs on the processor and says why.
+- If the card stops in the middle of a solve, switch to Processor and solve again.
+Speed test: double-click GpuTest.bat. It times the same spots on the processor
+and on the card and writes gpu_test_result.txt.
+Saved solves from v29 to v32 still open.
 
 New in v32: a faster engine
 ---------------------------

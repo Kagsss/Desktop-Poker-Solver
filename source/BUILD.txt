@@ -1,4 +1,4 @@
-Desktop build commands (v32)
+Desktop build commands (v34, graphics card)
 ============================
 Run inside this folder. Needs Python 3 and: pip install ziglang
 
@@ -22,3 +22,5 @@ Notes
 - The fast rounding path in encode16 is only compiled when the target has AVX2 and FMA, so the
   oldcpu build keeps the plain loop.
 - Phone engines: phone_engine/mk.sh (not rebuilt for v32).
+- gpu.h and gpu_kernels.h: the graphics card engine (OpenCL, loaded from the driver at run time; CL/ holds the
+  Khronos headers). PFS_GPU_ANY=1 lets a software OpenCL device such as pocl stand in for a card when testing.

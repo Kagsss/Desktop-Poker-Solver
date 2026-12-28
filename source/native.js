@@ -22,7 +22,8 @@ class NativeWorker{
    if((await(await this.rpc("/alloc")).text()).trim()=="1")break;
    if(last)throw{die:"This computer would not give the solver "+mbs(INFO.bytes)+" MB for this tree. Use fewer bet sizes or narrower ranges."};
    await this.quit()}
-  this.INFO=INFO;this.emit({cmd:"ready",secs:secs()});
+  this.INFO=INFO;{const dm=await(await this.rpc("/device")).text();if(dm)this.emit({cmd:"device",msg:dm})}
+  this.emit({cmd:"ready",secs:secs()});
   const num=async p=>+(await(await this.rpc(p)).text());
   // An accuracy check costs about as much as one and a half iterations, so the solver estimates from the last two
   // checks when the target will be reached and checks shortly before that.

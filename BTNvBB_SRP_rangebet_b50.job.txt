@@ -35,3 +35,6 @@ allin_threshold = 0.67
 raise_cap = 3
 compression = 1
 dither = 1
+
+# solve on the graphics card when there is one
+gpu = 1

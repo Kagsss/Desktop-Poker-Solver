@@ -85,7 +85,7 @@ function ploRangeKeep(){if(isPLO()&&$("shRange").classList.contains("on"))RANGES
 function initRanges(){RANGES=ST.rt.map(t=>{if(isPLO())return{plo:true,text:t};try{return mkRange(t)}catch(e){return mkRange("")}})}
 
 function drawSetup(){
- $("coreNote").textContent="v32 · "+(MT_OK?HC+" cores":"1 core");
+ $("coreNote").textContent="v34 · "+(NAT&&NATIVE.gpu?NATIVE.gpu+" · ":"")+(MT_OK?HC+" cores":"1 core");
  $("spotName").textContent=ST.spotName;$("spotSub").textContent=ST.spotSub;$("libBtn").style.display=isPLO()?"none":"";
  $("gamePanel").style.display=NAT?"":"none";$("games").innerHTML=GAMES.map(([k,l])=>'<button class="chip'+(ST.game==k?" on":"")+'" data-game="'+k+'">'+l+'</button>').join("");
  $("gameNote").textContent=isPLO()?"Pot-limit: no bet or raise is bigger than the pot, and a hand uses exactly two of its hole cards. Every street stops at the flop accuracy target below.":"";
@@ -111,10 +111,10 @@ function drawSetup(){
    +'<p class="note" style="margin:0">Used when a solve starts on the turn or river, including turns picked from a flop solve. It runs a quick solve with every size listed, keeps the ones each player uses most, then solves with those. The Keep choice sets the turn. The river keeps two sizes plus all-in unless you change the two boxes above.</p></div>':"")
   +'<p class="note" style="margin:2px 0 0">A donk is the out-of-position player betting into the last aggressor'+(b.length<=3?" (on the flop, into the preflop raiser: "+esc(ST.names[ST.pfr])+")":"")+'. Everyone else bets as normal.</p>';
  $("targets").innerHTML=TARGETS.map(t=>'<button class="chip'+(ST.target==t?" on":"")+'" data-target="'+t+'">'+t+'%</button>').join("");
- $("iters").value=ST.iters;$("cores").value=ST.cores;$("cores").disabled=!MT_OK;$("cores").max=HC;$("mem").value=ST.mem;
+ $("iters").value=ST.iters;$("cores").value=ST.cores;$("cores").disabled=!MT_OK;$("cores").max=HC;$("mem").value=ST.mem;if(NAT&&NATIVE.gpu){$("devRow").style.display="";$("dev").value=ST.dev=="cpu"?"cpu":"gpu";$("dev").options[0].textContent="Graphics card ("+NATIVE.gpu+")"}
  $("solveBtn").textContent="Solve";$("tuneRow").style.display=MT_OK&&HC>2?"":"none";}
 function readSetup(){ST.pot=parseFloat($("pot").value);ST.stack=parseFloat($("stack").value);ST.sizes.cap=Math.max(0,parseInt($("cap").value)||0);ST.thr=parseFloat($("thr").value)||0.67;
- ST.iters=Math.max(10,parseInt($("iters").value)||500);ST.cores=MT_OK?Math.max(1,Math.min(HC,parseInt($("cores").value)||1)):1;ST.mem=Math.max(50,parseInt($("mem").value)||500);
+ ST.iters=Math.max(10,parseInt($("iters").value)||500);ST.cores=MT_OK?Math.max(1,Math.min(HC,parseInt($("cores").value)||1)):1;ST.mem=Math.max(50,parseInt($("mem").value)||500);if(NAT&&NATIVE.gpu)ST.dev=$("dev").value;
  for(const i of document.querySelectorAll("[data-sz]"))ST.sizes[i.dataset.sz][+i.dataset.k]=i.value;for(const i of document.querySelectorAll("[data-dz]"))ST.donkSz[i.dataset.dz]=i.value;for(const i of document.querySelectorAll("[data-dc]"))ST.dyn[i.dataset.dc]=i.value;ST.rt=RANGES.map(r=>r.text);save()}
 function checkSizes(v){for(const t of v.split(/[,\s%]+/)){if(!t)continue;const l=t.toLowerCase();if(l=="allin"||l=="a"||l=="all-in")continue;if(!/^\d+(\.\d+)?$/.test(t)||!(parseFloat(t)>0))throw new Error("Bet size not understood: "+t+". Use numbers like 33 or 62.5, or allin.")}return v}
 function spotText(board,pot,stack,names,rtext,SZ,prevAgg){SZ=SZ||ST.sizes;const nm=names.map(n=>n.replace(/[^A-Za-z0-9]/g,"")||"P"),L=[];if(nm[0].toLowerCase()==nm[1].toLowerCase()){nm[0]+="1";nm[1]+="2"}
@@ -124,7 +124,7 @@ function spotText(board,pot,stack,names,rtext,SZ,prevAgg){SZ=SZ||ST.sizes;const 
  for(const s of STREETS){if(!ST.donk[s])L.push(s+"_donk = ");else if(ST.donkSz[s]&&ST.donkSz[s].trim())L.push(s+"_donk = "+checkSizes(ST.donkSz[s]))}
  L.push("prev_aggressor = "+(prevAgg===undefined?-1:prevAgg));
  if(ST.forceBet&&board.length==3&&(prevAgg===0||prevAgg===1))L.push("force_bet = "+prevAgg);
- L.push("allin_threshold = "+ST.thr,"raise_cap = "+SZ.cap,"compression = "+(board.length>(isPLO()?4:3)?0:1),"dither = 1");return L.join("\n")}
+ L.push("allin_threshold = "+ST.thr,"raise_cap = "+SZ.cap,"compression = "+(board.length>(isPLO()?4:3)?0:1),"dither = 1");if(NAT&&NATIVE.gpu&&ST.dev!="cpu"&&!isPLO()&&board.length<5)L.push("gpu = 1");return L.join("\n")}
 
 // board picker
 function drawPick(){const b=ST.board;$("pickRow").innerHTML=[0,1,2,3,4].map(i=>b[i]?cardH(b[i]):'<span class="card empty"></span>').join("");
@@ -155,6 +155,7 @@ function startSolve(spec){
  $("runBar").style.width="0";$("runNote").textContent="";$("runIt").textContent="0";$("runSecs").textContent="0.0";$("runRate").textContent="-";$("stopBtn").textContent="Stop and view";$("stopBtn").disabled=false;show("run");
  w.onmessage=e=>{const m=e.data;if(RUN==null||RUN.w!==w)return;
   if(m.cmd=="info"){RUN.info=m.info;$("runInfo").textContent=m.info.nAct+" decision points, "+(m.info.bytes/1048576).toFixed(0)+" MB, "+m.info.threads+(m.info.threads>1?" cores":" core")+", "+m.info.hands[0].length+" vs "+m.info.hands[1].length+" combos";RUN.note=spec.notes[m.info.tier]||"";$("runNote").textContent=RUN.note?"This flop solve uses lighter later streets ("+RUN.note+"). Your full turn and river sizes are solved when you pick a turn card.":""}
+  else if(m.cmd=="device"){$("runInfo").textContent+=". "+m.msg}
   else if(m.cmd=="progress"){$("runIt").textContent=m.it;$("runSecs").textContent=m.secs.toFixed(1);$("runRate").textContent=(m.secs/m.it).toFixed(m.secs/m.it<1?3:2);
    if(m.score!==undefined){$("runScore").textContent=m.score.toFixed(m.score<1?3:2)+"%";if(RUN.first===null)RUN.first=Math.max(m.score,RUN.tgt*1.01);
     const f=Math.log(RUN.first/Math.max(m.score,1e-9))/Math.log(RUN.first/RUN.tgt);$("runBar").style.width=Math.max(0,Math.min(1,f))*100+"%"}}

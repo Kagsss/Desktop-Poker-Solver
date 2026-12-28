@@ -1,6 +1,7 @@
 // Postflop solver for 2 or 3 players, flop / turn / river. Discounted CFR with exact card removal.
 // Build: g++ -O3 -std=c++17 -pthread solver3.cpp viewer3.cpp -o solver
 #include "common.h"
+#include <stdexcept>
 #include "pool.h"
 #if defined(__AVX2__) && defined(__FMA__) && !defined(__wasm__)
 #include <immintrin.h>
@@ -496,6 +497,12 @@ static double rootRun(int i, int mode, int iter, vector<float>& out) {
     return ev;
 }
 
+#ifdef USE_GPU
+#include "gpu.h"
+#else
+static int GPU_ON = 0, GPU_PROF = 0, GPU_SWEEP = 0; static string GPU_OPTS; static double GPU_MEM_MB = 0, GPU_BATCH_MB = 0;
+#endif
+
 // ---------------------------------------------------------------- spot file
 static vector<double> parseSizes(const string& v) {
     vector<double> out;
@@ -585,7 +592,7 @@ static void loadSpot(const string& text) {
         else if (k == "max_iterations") ITERS = atoi(v.c_str()); else if (k == "target_exploitability" || k == "target") TARGET = atof(v.c_str());
         else if (k == "threads") THREADS = atoi(v.c_str()); else if (k == "isomorphism") ISO = atoi(v.c_str());
         else if (k == "export_streets") EXPORT_STREETS = atoi(v.c_str()); else if (k == "check_every") { CHECK_EVERY = max(1, atoi(v.c_str())); checkSet = true; }
-        else if (k == "compression") COMP = atoi(v.c_str()); else if (k == "lean") LEAN = atoi(v.c_str()); else if (k == "dither") DITHER = atoi(v.c_str()); else if (k == "prev_aggressor") PREVAGG = atoi(v.c_str()); else if (k == "force_bet") FORCEBET = atoi(v.c_str());
+        else if (k == "compression") COMP = atoi(v.c_str()); else if (k == "gpu") GPU_ON = atoi(v.c_str()); else if (k == "gpu_opts") { if (v.find("SW=") != string::npos) GPU_SWEEP = atoi(v.c_str() + v.find("SW=") + 3); GPU_OPTS = v; } else if (k == "gpu_prof") GPU_PROF = atoi(v.c_str()); else if (k == "gpu_memory_mb") GPU_MEM_MB = atof(v.c_str()); else if (k == "gpu_batch_mb") GPU_BATCH_MB = atof(v.c_str()); else if (k == "lean") LEAN = atoi(v.c_str()); else if (k == "dither") DITHER = atoi(v.c_str()); else if (k == "prev_aggressor") PREVAGG = atoi(v.c_str()); else if (k == "force_bet") FORCEBET = atoi(v.c_str());
         else if (k == "dcfr_a") DCFR_A = atof(v.c_str()); else if (k == "dcfr_neg") DCFR_NEG = atof(v.c_str()); else if (k == "dcfr_g") DCFR_G = atof(v.c_str()); else if (k == "max_memory_gb") MAXMEM = atof(v.c_str());
         else die("Unknown setting in spot file: " + k);
     }
@@ -680,13 +687,25 @@ EXPORT(e_init) const char* e_init(const char* txt, int len, int threads) {
 // Grow the heap now, on the calling thread, so that helper threads never have to. In the browser a helper that is handed
 // memory another thread has only just grown can trap before it learns the new size, which froze or crashed solves.
 static void headroom(double bytes) { if (bytes > 1.5e9) bytes = 1.5e9; void* p = malloc((size_t)bytes); if (p) free(p); }
+// which: 1 regrets, 2 averages. Streets before fromDepth are skipped.
+static bool allocStore(int which, int fromDepth) {
+    for (auto& n : nodes) if (n.type == ACTION && n.depth >= fromDepth) {
+        size_t k = (size_t)nSlots[n.depth] * n.child.size() * nH[n.player]; const bool av = hasAvg(n.depth);
+        if (COMP) {
+            if ((which & 1) && !n.reg16) { n.reg16 = (int16_t*)calloc(k, 2); n.regSc = (float*)calloc(nSlots[n.depth], 4); if (!n.reg16) return false; }
+            if ((which & 2) && av && !n.ss16) { n.ss16 = (int16_t*)calloc(k, 2); n.ssSc = (float*)calloc(nSlots[n.depth], 4); if (!n.ss16) return false; }
+        } else {
+            if ((which & 1) && !n.reg) { n.reg = (float*)calloc(k, 4); if (!n.reg) return false; }
+            if ((which & 2) && av && !n.ss) { n.ss = (float*)calloc(k, 4); if (!n.ss) return false; }
+        } }
+    return true;
+}
 EXPORT(e_alloc) int e_alloc() {
+#ifdef USE_GPU
+    if (GPU_ON) LEAN = 0;
+#endif
+    if (!GPU_ON && !allocStore(3, 0)) return 0;
     for (auto& n : nodes) if (n.type == ACTION) {
-        size_t k = (size_t)nSlots[n.depth] * n.child.size() * nH[n.player];
-        const bool av = hasAvg(n.depth);
-        if (COMP) { n.reg16 = (int16_t*)calloc(k, 2); if (av) n.ss16 = (int16_t*)calloc(k, 2); n.regSc = (float*)calloc(nSlots[n.depth], 4); n.ssSc = (float*)calloc(nSlots[n.depth], 4); }
-        else { n.reg = (float*)calloc(k, 4); if (av) n.ss = (float*)calloc(k, 4); }
-        if (COMP ? (!n.reg16 || (av && !n.ss16)) : (!n.reg || (av && !n.ss))) return 0;
         if (n.depth <= exportDepth) { n.rec.resize(nSlots[n.depth]); for (int p = 0; p < N; p++) n.aux[p].resize(nSlots[n.depth]); }
     }
     sdTab.resize(maxDepth == 0 ? 1 : maxDepth == 1 ? 52 : 52 * 52);
@@ -725,13 +744,31 @@ EXPORT(e_alloc) int e_alloc() {
       else { vector<float> all(nH[0]); allWeight(0, reach, all.data()); for (int h = 0; h < nH[0]; h++) Z += (double)hands[0][h].w * all[h]; } }
     if (Z <= 0) die("These two ranges cannot be dealt together on this board.");
     headroom(64e6 + 64e6 * nThreads);      // scratch memory the solving threads will ask for
+#ifdef USE_GPU
+    if (GPU_ON) {
+        char b[256];
+        if (gpu.init()) { snprintf(b, sizeof b, gpu.share > 0.9999 ? "Solving on %s, %.1f GB of its memory" : "Solving on %s, %.1f GB of its memory, and %.0f%% of the tree on the processor", gpu.dev.name.c_str(), gpu.used / 1073741824.0, (1 - gpu.share) * 100); gpuMsg = b; if (!gpu.cpuT.empty() && !allocStore(3, maxDepth)) return 0; }
+        else { gpuMsg = "Solving on the processor: " + gpu.err; if (gpu.cx) gpu.release(); GPU_ON = 0; if (!allocStore(3, 0)) return 0; }
+    }
+#endif
     return 1;
 }
-EXPORT(e_iterate) int e_iterate() { itCount++; ditherSeed = (uint32_t)itCount; for (int i = 0; i < N; i++) rootRun(i, M_CFR, itCount, vtmp); return itCount; }
+EXPORT(e_iterate) int e_iterate() { itCount++; ditherSeed = (uint32_t)itCount;
+#ifdef USE_GPU
+    if (gpu.on) { for (int i = 0; i < N; i++) gpu.run(i, Gpu::G_CFR, itCount); if (gpu.failed) throw std::runtime_error("The graphics card stopped: " + gpu.err + ". Switch \"Solve on\" to Processor and run it again."); return itCount; }
+#endif
+    for (int i = 0; i < N; i++) rootRun(i, M_CFR, itCount, vtmp); return itCount; }
 // exploitability, % of pot
-EXPORT(e_exploit) double e_exploit() { double sum = -POT; for (int i = 0; i < N; i++) sum += rootRun(i, M_BR, 1, vtmp) / Z; return sum / POT * 100 / 2; }
+EXPORT(e_exploit) double e_exploit() { double sum = -POT;
+#ifdef USE_GPU
+    if (gpu.on) { for (int i = 0; i < N; i++) sum += gpu.run(i, Gpu::G_BR, 1) / Z; if (gpu.failed) throw std::runtime_error("The graphics card stopped: " + gpu.err); return sum / POT * 100 / 2; }
+#endif
+    for (int i = 0; i < N; i++) sum += rootRun(i, M_BR, 1, vtmp) / Z; return sum / POT * 100 / 2; }
 // final pass: EVs, equities and everything the browser shows
 EXPORT(e_finish) void e_finish() {
+#ifdef USE_GPU
+    if (gpu.on) { for (auto& n : nodes) { free(n.reg); free(n.reg16); n.reg = nullptr; n.reg16 = nullptr; } if (!allocStore(2, 0)) throw std::bad_alloc(); if (!gpu.download()) throw std::runtime_error("Could not read the result from the graphics card"); gpu.release(); }
+#endif
     for (auto& n : nodes) if (n.type == ACTION && n.depth <= exportDepth) {      // result buffers get their memory here, not inside the threads that fill them
         for (auto& r : n.rec) r.reserve((size_t)nH[n.player] * (1 + 2 * n.child.size()));
         for (int p = 0; p < N; p++) for (auto& a : n.aux[p]) a.reserve((size_t)3 * nH[p]); }
@@ -767,7 +804,13 @@ EXPORT(e_aux) const float* e_aux(int p, int node, int slot) { Node& n = nodes[no
 int main(int argc, char** argv) {      // native check of the same interface
     ifstream f(argv[1]); stringstream ss; ss << f.rdbuf(); string t = ss.str();
     e_init(t.c_str(), (int)t.size(), argc > 2 ? atoi(argv[2]) : 2); printf("bytes %.0f\n", (double)needBytes); fflush(stdout); if (ITERS == 0) return 0; if (!e_alloc()) return 1;
-    double sc = 1e9; while (itCount < ITERS) { e_iterate(); if (itCount % CHECK_EVERY == 0) { sc = e_exploit(); printf("%d %.4f\n", itCount, sc); if (sc <= TARGET) break; } }
-    e_finish(); printf("EV %.3f %.3f\n", evs[0], evs[1]); return 0;
+#ifdef USE_GPU
+    if (!gpuMsg.empty()) printf("%s\n", gpuMsg.c_str());
+#endif
+    auto T0 = chrono::steady_clock::now(); auto el = [&] { return chrono::duration<double>(chrono::steady_clock::now() - T0).count(); };
+    double sc = 1e9; while (itCount < ITERS) { e_iterate(); if (itCount % CHECK_EVERY == 0) { sc = e_exploit(); printf("%d %.4f  %.2fs\n", itCount, sc, el()); fflush(stdout); if (sc <= TARGET) break; } }
+    double x2 = -1; if (getenv("CHECK_CPU")) { e_finish(); x2 = 0; double s = -POT; for (int i = 0; i < N; i++) s += rootRun(i, M_BR, 1, vtmp) / Z; x2 = s / POT * 50; } else e_finish();
+    printf("EV %.4f %.4f  cpu-check %.4f\n", evs[0], evs[1], x2);
+    if (getenv("DUMP")) { FILE* f = fopen(getenv("DUMP"), "wb"); for (auto& n : nodes) if (n.type == ACTION && n.depth <= exportDepth) for (auto& r : n.rec) fwrite(r.data(), 4, r.size(), f); fclose(f); } return 0;
 }
 #endif

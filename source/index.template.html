@@ -35,6 +35,7 @@
   <div class="chips" id="fmode"></div>
   <div class="small dim" style="margin:10px 0 6px">Turn and river solves stop under</div>
   <div class="chips" id="targets2"></div>
+  <div class="field" id="devRow" style="display:none;margin-top:10px"><label for="dev">Solve on (Omaha and single rivers always use the processor)</label><select id="dev"><option value="gpu">Graphics card</option><option value="cpu">Processor</option></select></div>
   <div class="row" style="margin-top:10px"><div class="field grow"><label for="iters">Max iterations (500 = automatic: 3000 on turn and river)</label><input id="iters" type="number" inputmode="numeric"></div><div class="field grow"><label for="cores">Cores</label><input id="cores" type="number" inputmode="numeric" min="1"></div><div class="field grow"><label for="mem">Memory limit, MB</label><input id="mem" type="number" inputmode="numeric"></div></div>
   <div id="tuneRow" style="margin-top:10px"><button class="btn" id="tuneBtn" style="width:100%">Tune for this phone</button><div class="small dim" id="tuneOut" style="margin-top:6px">Times a few iterations of the current spot at different core counts and keeps the fastest. The result is saved; no need to repeat it.</div></div></div>
  <div class="bottom"><div><button class="btn pri big" id="solveBtn">Solve</button></div></div>
